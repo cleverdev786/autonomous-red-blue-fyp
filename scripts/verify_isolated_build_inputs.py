@@ -14,12 +14,13 @@ import tomllib
 from pathlib import Path
 
 COPY_DIRS = (
-    "agents", "orchestrator", "schemas", "services", "llm", "dummy_apps",
+    "agents", "orchestrator", "schemas", "services", "dummy_apps",
     "infrastructure", "security_tests", "verification", "config", "requirements",
 )
 LOCK = "requirements/isolated-py313-linux-amd64.lock"
 DOCKERFILE = "dummy_apps/vulnerable_store/Dockerfile"
 EXPECTED_PIN_COUNT = 33
+RETIRED_PACKAGES = frozenset({"gitpython", "gitdb", "smmap"})
 DENY_PATTERNS = (
     "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx",
     "**/__pycache__", "**/__pycache__/**", "**/*.pyc", "**/*.db",
@@ -125,7 +126,8 @@ def expected_lock(manifest: dict, independently_pinned_index_sha256: str) -> byt
             or not SHA256.fullmatch(item["sha256"]),
             "invalid wheel lock entry",
         )
-        values.append(f'{item["name"]}=={item["version"]} --hash=sha256:{item["sha256"]}')
+        if item["name"] not in RETIRED_PACKAGES:
+            values.append(f'{item["name"]}=={item["version"]} --hash=sha256:{item["sha256"]}')
     return ("\n".join(values) + "\n").encode()
 
 
@@ -140,7 +142,8 @@ def verify_source_inputs(repo: Path, image: dict, wheels: dict, closure: dict, e
         + declared["project"]["optional-dependencies"]["verification"]
         + declared["build-system"]["requires"]
     )
-    fail_if(roots != closure["root_requirements"], "project requirements drift from resolved closure")
+    original_roots = [r for r in closure["root_requirements"] if not r.lower().startswith("gitpython")]
+    fail_if(roots != original_roots, "project requirements drift from resolved closure")
 
     dockerfile = safe_file(repo, DOCKERFILE).read_text()
     source_lines = dockerfile.splitlines()
@@ -184,6 +187,7 @@ def verify_source_inputs(repo: Path, image: dict, wheels: dict, closure: dict, e
         "base_linux_amd64_image_manifest": image["linux_amd64_child_sha256"],
         "evidence_index_sha256": evidence_sha,
         "verified_wheels": len(wheels["wheel_files"]),
+        "runtime_wheels": sum(row["name"] not in RETIRED_PACKAGES for row in wheels["wheel_files"]),
         "dockerfile_sha256": digest(safe_file(repo, DOCKERFILE).read_bytes()),
         "dockerignore_sha256": digest(safe_file(repo, ".dockerignore").read_bytes()),
         "locked_requirements_sha256": digest(lock),

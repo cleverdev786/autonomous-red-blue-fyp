@@ -301,7 +301,6 @@ function FindingsPanel({ token, findings, coverage, total }: { token: string;
       <span>{offset + 1}–{Math.min(offset + visible.length, count)} of {count}</span>
       <Button variant="outline" disabled={pageLoading || offset + visible.length >= count} onClick={() => setOffset(value => value + 100)}>Next</Button>
     </nav>}
-    <Button asChild variant="outline"><a href="/dashboard/reports">Open reports</a></Button>
     {auditId ? <section className="audit-record" aria-label="Finding audit record"><h4>Finding audit record</h4>{evidence}</section> :
       <Dialog open={selected !== null} onOpenChange={open => { if (!open) setSelected(null); }}>
         <DialogContent className="evidence-dialog" onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }}>

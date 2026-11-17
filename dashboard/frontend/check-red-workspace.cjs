@@ -1,21 +1,11 @@
+const {compile: compileModule, load} = require("./test-support.cjs");
 "use strict";
 const assert = require("node:assert/strict");
-const esbuild = require("esbuild");
-const path = require("node:path");
 const fs = require("node:fs");
-const { createRequire } = require("node:module");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
-function compile(entry, reactOverride) {
-  const built = esbuild.buildSync({ entryPoints:[entry], bundle:true, platform:"node",
-    format:"cjs", packages:"external", write:false, jsx:"automatic",
-    define:{ "import.meta.env.VITE_API_BASE_URL":"undefined" } });
-  const mod = { exports:{} };
-  new Function("module","exports","require",built.outputFiles[0].text)(
-    mod, mod.exports, name => name === "react" && reactOverride ? reactOverride : createRequire(path.resolve("package.json"))(name));
-  return mod.exports;
-}
+const compile = (entry, react) => compileModule(entry, name => name === "react" && react ? react : load(name));
 const api = compile("src/red/api.ts");
 const ui = compile("src/red/AssessmentWorkspace.tsx");
 const assessment = { assessment_id:"assessment-t30", target_id:"vulnerable-store",
@@ -50,7 +40,7 @@ const html = renderToStaticMarkup(React.createElement(ui.AssessmentWorkspaceView
     onCancel(){},token:"operator-token" }));
 for (const text of ["Four bounded agents","Recon agent","Planning agent","Execution agent",
   "Verification agent","Findings &amp; coverage",
-  "authentication required","Open reports"]) assert(html.includes(text), text);
+  "authentication required"]) assert(html.includes(text), text);
 assert(html.includes("Run") && html.includes("Inspect"));
 assert(html.includes('aria-label="Run Execution agent"') && html.includes('aria-label="Inspect Execution agent"'));
 assert(html.includes("Discover endpoints within the authorized scope."));

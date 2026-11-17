@@ -15,7 +15,6 @@ from services.target_registry import (
     UnknownTargetError,
 )
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 

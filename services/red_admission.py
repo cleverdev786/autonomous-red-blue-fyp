@@ -20,7 +20,6 @@ from services.red_assessment_store import RedAssessmentStore
 from services.red_evidence_store import RedEvidenceStore
 from services.target_registry import TargetRegistryError
 
-
 _PRIVATE_DOCKER_RANGES = tuple(
     IPv4Network(item) for item in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
@@ -142,7 +141,7 @@ class TrustedRedAdmission:
             return decision
         try:
             answers = frozenset(self.resolver(target.hostname))
-        except Exception:
+        except Exception:  # noqa: BLE001 - untrusted failures must fail closed
             return deny(PolicyReasonCode.HOST_NOT_ALLOWED, "Trusted DNS resolution unavailable.")
         if (not self._network_safe(self.pinned_ips)
                 or not self._network_safe(answers)
@@ -172,7 +171,7 @@ class TrustedRedAdmission:
                     "reason_code": decision.reason_code.value,
                 },
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - untrusted failures must fail closed
             return self.policy.base._deny(
                 PolicyReasonCode.PROHIBITED_OPERATION, "Admission audit unavailable; refused."
             )

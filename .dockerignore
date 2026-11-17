@@ -10,8 +10,6 @@
 !schemas/**
 !services/
 !services/**
-!llm/
-!llm/**
 !dummy_apps/
 !dummy_apps/**
 !infrastructure/

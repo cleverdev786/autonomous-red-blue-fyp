@@ -37,7 +37,9 @@ LOG = logging.getLogger(__name__)
 class RedRuntime:
     """Drain one durable queue with the four deterministic registered workers."""
 
-    def __init__(self, *, root: Path, state_db: Path, registry: TargetRegistry) -> None:
+    def __init__(self, *, root: Path, state_db: Path, registry: TargetRegistry,
+                 run_command=subprocess.run) -> None:
+        self.run_command = run_command
         self.root = root
         self.registry = registry
         self.store = RedAssessmentStore(state_db)
@@ -132,7 +134,7 @@ class RedRuntime:
         operation = next(
             item for item in snapshot.operations if item.operation_id == task.operation_id
         )
-        completed = subprocess.run(
+        completed = self.run_command(
             (
                 "docker",
                 "compose",

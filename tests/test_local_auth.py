@@ -1,21 +1,10 @@
+from tests.http_support import request
+
 """Application-wide local login contract."""
 
-import asyncio
 import hashlib
 
-import httpx
-
 from dashboard.api.console import create_console_app
-
-
-def request(app, method, path, **kwargs):
-    async def send():
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
-        ) as client:
-            return await client.request(method, path, **kwargs)
-
-    return asyncio.run(send())
 
 
 def test_login_protects_application_api_with_http_only_session(tmp_path, monkeypatch):
@@ -28,8 +17,8 @@ def test_login_protects_application_api_with_http_only_session(tmp_path, monkeyp
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", salt)
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", digest)
     app = create_console_app(
-        database_path=tmp_path / "missing.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=tmp_path / "red.db",
     )
 
@@ -55,7 +44,7 @@ def test_login_rejects_foreign_origin(tmp_path, monkeypatch):
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", "test-salt")
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", "0" * 128)
     app = create_console_app(
-        database_path=tmp_path / "missing.db", red_state_db=tmp_path / "red.db"
+         red_state_db=tmp_path / "red.db"
     )
     response = request(app, "POST", "/api/auth/login", json={
         "username": "test-user", "password": "anything",

@@ -15,11 +15,10 @@ from uuid import uuid4
 
 from orchestrator.limits import RunLimitTracker
 from orchestrator.policy_engine import PolicyEngine
-from schemas.experiments import ExperimentLimits
+from schemas.limits import ExecutionLimits
 from security_tests.registry import SecurityTestRegistry
 from services.controlled_executor import ControlledExecutor, HttpxTransport
 from services.target_registry import TargetRegistry
-
 
 PROJECT_ROOT = Path("/workspace")
 
@@ -62,10 +61,10 @@ def main() -> None:
         project_root=PROJECT_ROOT,
     )
     limits = RunLimitTracker(
-        ExperimentLimits(
-            max_model_calls=1,
+        ExecutionLimits(
+
             max_attack_attempts=3,
-            max_patch_attempts=1,
+
             max_http_requests=10,
             max_runtime_seconds=120,
         )

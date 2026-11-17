@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from schemas.common import HttpMethod
 from schemas.red_team import (
     AttackPlanningCatalog,
-    ReconnaissanceEndpoint,
     ReconnaissancePreview,
     ReconnaissancePreviewCandidate,
     ReconnaissancePreviewLimitation,
@@ -22,7 +21,6 @@ from schemas.red_team import (
     RedStandardAuthorization,
     RegisteredTestOption,
     RegisteredTestResourceCost,
-    RestrictedReconnaissanceContext,
 )
 from schemas.targets import TargetDefinition
 from services.red_assessment_store import RedAssessmentStore, StoreConflict
@@ -221,25 +219,6 @@ class ReconnaissanceService:
             limitations=tuple(limitations[key] for key in sorted(limitations)),
         )
 
-    def build_reconnaissance_context(
-        self,
-        *,
-        target_id: str,
-    ) -> RestrictedReconnaissanceContext:
-        """Expose approved surface metadata only, with no attack strategy data."""
-        target = self.registry.get_target(target_id)
-        endpoints = tuple(
-            ReconnaissanceEndpoint(
-                endpoint_id=endpoint.endpoint_id,
-                allowed_methods=endpoint.allowed_methods,
-                input_fields=endpoint.input_fields,
-            )
-            for endpoint in target.endpoints
-        )
-        return RestrictedReconnaissanceContext(
-            target_id=target.target_id,
-            endpoints=endpoints,
-        )
 
     def build_attack_planning_catalog(
         self,

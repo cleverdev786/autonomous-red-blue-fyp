@@ -1,5 +1,7 @@
 # MARS Red Team acceptance report
 
+Historical acceptance evidence for the original recorded revision. It does not certify the simplified checkout. See [current verification](TESTING.md) and [simplification progress](../tasks/simplification.md) for current checks.
+
 **Recorded:** 2026-10-30
 
 **Branch:** `development`

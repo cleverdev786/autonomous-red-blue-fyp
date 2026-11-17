@@ -21,12 +21,23 @@ from schemas.red_team_state import AssessmentState, FindingDTO
 from services.red_assessment_queue import RedAssessmentQueue
 from services.red_assessment_store import RedAssessmentStore
 from services.target_registry import TargetRegistry
-from tests.test_red_modes import build_supervisor
-from tests.test_red_orchestrator_states import NOW
+from tests.red_support import NOW, build_supervisor
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "http://127.0.0.1:8090"
 TOKEN = "test-operator-credential-at-least-32-bytes"
+
+
+@pytest.fixture(autouse=True)
+def command_clock(monkeypatch):
+    from functools import partial
+
+    from services.red_command_service import RedCommandService
+
+    monkeypatch.setattr(
+        "dashboard.api.red_operator.RedCommandService",
+        partial(RedCommandService, clock=lambda: NOW),
+    )
 
 
 @pytest.fixture
@@ -34,8 +45,8 @@ def empty_site(tmp_path, monkeypatch):
     monkeypatch.setenv("MARS_RED_OPERATOR_TOKEN", TOKEN)
     state_db = tmp_path / "red.sqlite3"
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=state_db,
         require_login=False,
     )
@@ -47,8 +58,8 @@ def manual_site(tmp_path, monkeypatch):
     monkeypatch.setenv("MARS_RED_OPERATOR_TOKEN", TOKEN)
     supervisor, journal, tasks = build_supervisor(tmp_path, mode="manual")
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=journal.store.path,
         require_login=False,
     )
@@ -64,8 +75,8 @@ def autonomous_site(tmp_path, monkeypatch):
         security_tests_dir=ROOT / "config/security_tests",
     )
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=journal.store.path,
         require_login=False,
     )

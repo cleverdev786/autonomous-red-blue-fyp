@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from schemas.common import HttpMethod, Identifier, NonEmptyText, RelativeProjectPath, VulnerabilityClass
+from schemas.common import (
+    HttpMethod,
+    Identifier,
+    NonEmptyText,
+    RelativeProjectPath,
+    VulnerabilityClass,
+)
 
 
 class ScenarioGroundTruth(BaseModel):

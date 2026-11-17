@@ -1,20 +1,24 @@
 """T05 SQLite persistence: immutable approval and versioned Red records."""
 
-from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from orchestrator.policy_engine import StandardRedPolicy
 from schemas.red_team import RedEndpointCandidate
 from schemas.red_team_state import (
-    AssessmentDTO, CoverageDTO, OperationDTO, PlanVersionDTO, StageDTO,
+    AssessmentDTO,
+    CoverageDTO,
+    OperationDTO,
+    PlanVersionDTO,
+    StageDTO,
 )
 from services.red_assessment_store import RedAssessmentStore, StoreConflict
 from services.target_registry import TargetRegistry
 
-from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -35,7 +39,7 @@ def records(tmp_path):
     candidate = RedEndpointCandidate(
         candidate_id="c-1", method="GET", path="/scenarios/xss/search",
         parameter_names=("q",), source="registered",
-        observed_at=datetime(2026, 10, 27, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 10, 27, tzinfo=UTC),
     )
     plan = PlanVersionDTO(
         scope=auth.scope, plan_version="plan-1", surface_revision="surface-1",
@@ -134,7 +138,7 @@ def test_reject_orphan_refs_and_cross_assessment_scope(records):
 
 
 def test_stage_transition_and_unknown_plan_fail_closed(records):
-    path, auth, assessment, candidate, plan, operation = records
+    path, auth, assessment, _candidate, plan, _operation = records
     db = RedAssessmentStore(path)
     db.create(assessment, auth, request_id="req-1")
     with pytest.raises(StoreConflict, match="transition"):
@@ -168,7 +172,6 @@ def test_commit_is_atomic_and_keeps_existing_project_db_out_of_scope(records):
             )
     saved, _ = RedAssessmentStore(path).load("as-1")
     assert saved.operations == ()
-
 
 
 def test_concurrent_identical_retry_keeps_one_assessment(records):

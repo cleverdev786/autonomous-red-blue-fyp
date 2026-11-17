@@ -1,7 +1,6 @@
 """T10: bounded ZAP API adapter, offline/injected transport verification."""
 
 from pathlib import Path
-import socket
 
 import pytest
 from pydantic import ValidationError
@@ -10,7 +9,6 @@ from orchestrator.policy_engine import StandardRedPolicy
 from schemas.red_team import RedPolicyUsage
 from services.target_registry import TargetRegistry
 from services.zap_adapter import ZapAdapter, ZapAdapterDenied, ZapBudget
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -129,7 +127,7 @@ def test_access_response_rejects_redirects_and_errors(policy_and_auth, budget, r
                      budget=budget, usage=RedPolicyUsage())
 
 
-@pytest.mark.parametrize("error", [TimeoutError("slow"), socket.timeout("slow")])
+@pytest.mark.parametrize("error", [TimeoutError("slow")])
 def test_timeout_is_structured_not_raw_exception(policy_and_auth, budget, error):
     policy, auth = policy_and_auth
 
@@ -206,7 +204,6 @@ def test_zap_tmpfs_home_is_writable_as_nonroot():
     assert "size=160m" in home
 
 
-
 def test_real_zap_2170_access_url_serialized_exchange_is_supported(policy_and_auth, budget):
     policy, auth = policy_and_auth
     # ZAP 2.17.0 returns a stringified list of exchange dictionaries.
@@ -260,7 +257,6 @@ def test_bounded_large_zap_exchange_may_be_parsed_without_exposing_body(policy_a
                         budget=budget, usage=RedPolicyUsage())
 
 
-
 def test_bounded_64k_zap_exchange_can_be_parsed_without_exposing_body(policy_and_auth, budget):
     policy, auth = policy_and_auth
     exchange = repr([{"responseHeader": "HTTP/1.1 200 OK\r\n",
@@ -278,7 +274,6 @@ def test_over_64k_exchange_rejected(policy_and_auth, budget):
     with pytest.raises(ZapAdapterDenied, match="malformed_response"):
         adapter.seed(auth, target_id="vulnerable-store", endpoint_id="health",
                      budget=budget, usage=RedPolicyUsage())
-
 
 
 def test_live_zap_access_url_list_of_exchange_dicts(policy_and_auth, budget):

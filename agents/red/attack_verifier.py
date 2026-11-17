@@ -2,37 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from hashlib import sha256
-from typing import Any
 
-from agents.base import TypedReasoningAgent
-from schemas.common import AgentRole
-from schemas.red_team import AttackPlan, AttackVerification, TestExecutionResult
+from schemas.red_team import TestExecutionResult
 from schemas.red_team_state import FindingDTO, FindingState, ReceiptDTO
 from security_tests.registry import SecurityTestImplementationError, SecurityTestRegistry
 from services.red_evidence_receipts import RedEvidenceRecorder
 from services.red_evidence_store import RedEvidenceStore
 from services.target_registry import TargetRegistry, TargetRegistryError
-
-
-class AttackVerificationAgent(TypedReasoningAgent[AttackVerification]):
-    """Interpret bounded executor evidence without creating new evidence."""
-
-    role = AgentRole.RED_ATTACK_VERIFIER
-    output_model = AttackVerification
-
-    @staticmethod
-    def prepare_input(
-        *,
-        plan: AttackPlan,
-        execution: TestExecutionResult,
-    ) -> Mapping[str, Any]:
-        return {
-            "attack_plan": plan.model_dump(mode="json"),
-            "execution_result": execution.model_dump(mode="json"),
-        }
-
 
 _SEVERITY = {
     "sql_injection": "high",

@@ -1,13 +1,7 @@
-import type { Overview } from "../api";
 import { RedOverview } from "./RedOverview";
 import { Button } from "../components/ui/button";
 
-export type OverviewState =
-  | { kind: "loading" }
-  | { kind: "unavailable"; detail: string }
-  | { kind: "ready"; overview: Overview };
-
-export function OverviewPanel(_props: { state: OverviewState }) {
+export function OverviewPanel() {
   return <div className="workspace-overview">
     <section className="workspace-hero">
       <h2>Controlled assessments. Traceable evidence.</h2>

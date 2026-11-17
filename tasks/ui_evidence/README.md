@@ -7,4 +7,4 @@
 - `keyboard-results.json`: targeted rerun of the keyboard journeys.
 - `contrast-review.json`: detailed review of axe's clipped-cell/overlapping-layer incomplete results. The full run additionally asserts dialog computed contrast.
 
-The complete screenshot matrix and execution logs are retained at the artifact path in `../ui_acceptance_report.md`. See that report for reproduction, test scope and remaining audible screen-reader/human acceptance limits.
+These are historical verification artifacts for the recorded revision. They remain unchanged and do not certify the simplified checkout. Current reproduction and acceptance scope are in [testing](../../docs/TESTING.md), [the retained acceptance contract](../plan.md) and [simplification progress](../simplification.md).

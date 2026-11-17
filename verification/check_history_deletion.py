@@ -1,26 +1,23 @@
 """Exercise history deletion on write-blocking fixtures, never real assessments.
 
 Run the frontend dev server on port 5173 and use Mozilla marionette_driver,
-as documented in tasks/ui_acceptance_report.md.
+as documented in docs/TESTING.md.
 """
 
 import json
 from pathlib import Path
 
+from browser_support import create_browser
 from marionette_driver.by import By
 from marionette_driver.keys import Keys
-from marionette_driver.marionette import Marionette
 from marionette_driver.wait import Wait
 
 
 def main():
     output = Path("/tmp/mars-delete-ui")
     output.mkdir(exist_ok=True)
-    browser = Marionette(
-        port=2840, bin="/usr/lib/firefox/firefox",
-        app_args=["--headless", "--remote-allow-system-access"],
-        gecko_log=str(output / "firefox.log"),
-    )
+    browser = create_browser(output, port=2840)
+
     results = []
 
     def read(script):

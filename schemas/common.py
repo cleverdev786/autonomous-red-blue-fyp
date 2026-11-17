@@ -5,8 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Annotated
 
-from pydantic import Field, StringConstraints
-
+from pydantic import StringConstraints
 
 Identifier = Annotated[
     str,
@@ -36,8 +35,6 @@ NonEmptyText = Annotated[
     ),
 ]
 
-Confidence = Annotated[float, Field(ge=0.0, le=1.0)]
-
 
 class VulnerabilityClass(str, Enum):
     """Only vulnerability categories approved for the MVP."""
@@ -45,16 +42,6 @@ class VulnerabilityClass(str, Enum):
     SQL_INJECTION = "sql_injection"
     XSS = "xss"
     PATH_TRAVERSAL = "path_traversal"
-
-
-class ClassificationLabel(str, Enum):
-    """Labels allowed in RQ2 classification experiments."""
-
-    SQL_INJECTION = "sql_injection"
-    XSS = "xss"
-    PATH_TRAVERSAL = "path_traversal"
-    BENIGN = "benign"
-    UNKNOWN = "unknown"
 
 
 class HttpMethod(str, Enum):
@@ -91,76 +78,3 @@ class PolicyReasonCode(str, Enum):
     SYMLINK_ESCAPE = "symlink_escape"
     PATCH_TOO_LARGE = "patch_too_large"
     PROHIBITED_OPERATION = "prohibited_operation"
-
-
-class WorkflowState(str, Enum):
-    """Explicit workflow states used by the deterministic orchestrator."""
-
-    CREATED = "created"
-    ENVIRONMENT_PREPARING = "environment_preparing"
-    READY = "ready"
-    RECONNAISSANCE = "reconnaissance"
-    ATTACK_PLANNING = "attack_planning"
-    ATTACK_EXECUTING = "attack_executing"
-    ATTACK_VERIFYING = "attack_verifying"
-    BLUE_MONITORING = "blue_monitoring"
-    TRIAGE = "triage"
-    CODE_ANALYSIS = "code_analysis"
-    PATCH_GENERATING = "patch_generating"
-    PATCH_VALIDATING = "patch_validating"
-    PATCH_BRANCH_CREATING = "patch_branch_creating"
-    PATCH_APPLYING = "patch_applying"
-    PATCH_VERIFYING = "patch_verifying"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    FAILED = "failed"
-    POLICY_BLOCKED = "policy_blocked"
-    COMPLETED = "completed"
-
-
-class RunType(str, Enum):
-    """Separates development runs from final research evaluation."""
-
-    DEVELOPMENT = "development"
-    FINAL_EVALUATION = "final_evaluation"
-
-
-class ResearchQuestion(str, Enum):
-    """Research-question identifiers stored with experiment runs."""
-
-    RQ1 = "rq1"
-    RQ2 = "rq2"
-    RQ3 = "rq3"
-
-
-class RunStatus(str, Enum):
-    """High-level run lifecycle states used by experiment storage."""
-
-    CREATED = "created"
-    RUNNING = "running"
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-    FAILED = "failed"
-    POLICY_BLOCKED = "policy_blocked"
-    COMPLETED = "completed"
-
-
-class PatchDecision(str, Enum):
-    """Deterministic patch verification decision."""
-
-    ACCEPTED = "accepted"
-    REJECTED = "rejected"
-
-
-class AgentRole(str, Enum):
-    """Named logical agent/verification roles in the approved architecture."""
-
-    RED_RECONNAISSANCE = "red_reconnaissance"
-    RED_ATTACK_PLANNER = "red_attack_planner"
-    RED_ATTACK_VERIFIER = "red_attack_verifier"
-    BLUE_MONITORING = "blue_monitoring"
-    BLUE_TRIAGE = "blue_triage"
-    BLUE_CODE_ANALYSIS = "blue_code_analysis"
-    BLUE_PATCH_GENERATION = "blue_patch_generation"
-    BLUE_PATCH_VERIFICATION = "blue_patch_verification"
-    BLUE_SINGLE_AGENT = "blue_single_agent"

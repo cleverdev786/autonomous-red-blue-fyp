@@ -8,9 +8,9 @@ import argparse
 import json
 from pathlib import Path
 
+from browser_support import create_browser
 from marionette_driver.by import By
 from marionette_driver.keys import Keys
-from marionette_driver.marionette import Marionette
 from marionette_driver.wait import Wait
 
 SURFACES = ("login", "overview", "dashboard", "setup", "workspace", "autonomous", "empty", "error", "loading")
@@ -23,12 +23,8 @@ def main():
     parser.add_argument("--interactions-only", action="store_true", help="Rerun keyboard and reduced-motion checks without the visual matrix")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    m = Marionette(
-        port=2833 if args.interactions_only else 2831, bin="/usr/lib/firefox/firefox", startup_timeout=30,
-        app_args=["--headless", "--remote-allow-system-access"],
-        gecko_log=str(args.output / "firefox.log"),
-        prefs={"browser.startup.page": 0, "browser.newtabpage.enabled": False},
-    )
+    m = create_browser(args.output, port=2833 if args.interactions_only else 2831)
+
     results = {"browser": "Firefox", "cases": [], "keyboard": []}
 
     def read(script):

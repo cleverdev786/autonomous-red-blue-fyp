@@ -10,7 +10,6 @@ from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_PATH = ROOT / "compose.yaml"
 DOCKERFILE_PATH = ROOT / "dummy_apps" / "vulnerable_store" / "Dockerfile"

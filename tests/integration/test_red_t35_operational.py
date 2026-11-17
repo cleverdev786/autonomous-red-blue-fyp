@@ -14,7 +14,7 @@ from schemas.red_team import TestExecutionResult as ExecutionResult
 from services.red_assessment_queue import RedAssessmentQueue
 from services.red_assessment_store import RedAssessmentStore
 from services.red_evidence_store import RedEvidenceStore
-from tests.test_red_modes import authorize, build_supervisor, resources
+from tests.red_support import authorize, build_supervisor, resources
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "fyp-r4c4f-red-blue-lab"

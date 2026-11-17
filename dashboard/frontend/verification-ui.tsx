@@ -1,5 +1,5 @@
 // Development-only fixture page. Vite's production build includes index.html only.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import axe from "axe-core";
 import { AssessmentWorkspaceView } from "./src/red/AssessmentWorkspace";
@@ -51,10 +51,11 @@ function QA(){
   const [selected,setSelected]=useState("");
   const [result,setResult]=useState("Not run");
   const [deletedHistory,setDeletedHistory]=useState<string[]>([]);
-  const historyRows=[assessment,
+  // Audit output rerenders must not look like refreshed history to the table.
+  const historyRows=useMemo(()=>[assessment,
     {...assessment,assessment_id:"fixture-completed",assessment_number:2,status:"completed" as const,stage_statuses:{}},
     {...assessment,assessment_id:"fixture-cancelled",assessment_number:3,status:"cancelled" as const,stage_statuses:{}}]
-    .filter(item=>!deletedHistory.includes(item.assessment_id));
+    .filter(item=>!deletedHistory.includes(item.assessment_id)),[deletedHistory]);
   useEffect(()=>{ document.documentElement.dataset.theme=theme; },[theme]);
   useEffect(()=>{
     const audited = new WeakSet<Element>();

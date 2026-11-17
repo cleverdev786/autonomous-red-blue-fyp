@@ -12,7 +12,7 @@ from services.red_assessment_summary import RedAssessmentSummarizer
 from services.red_evidence_receipts import RedEvidenceRecorder
 from services.target_registry import TargetRegistry
 from services.zap_adapter import ZapTargetedObservation
-from tests.test_red_real_execution import build_execution_env
+from tests.red_support import build_execution_env
 
 ROOT = Path(__file__).resolve().parents[1]
 

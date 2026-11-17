@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "autonomous-red-blue-fyp"
 version = "0.1.0"
-description = "Controlled multi-agent Red-Blue framework for local web vulnerability detection and remediation research."
+description = "Controlled tool-driven Red Team assessments in an isolated local lab."
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = {text = "Proprietary - Academic FYP"}
@@ -18,7 +18,6 @@ dependencies = [
   "pydantic>=2.10,<3.0",
   "SQLAlchemy>=2.0,<3.0",
   "httpx>=0.27,<1.0",
-  "GitPython>=3.1,<4.0",
 ]
 
 [project.optional-dependencies]
@@ -33,7 +32,7 @@ verification = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["backend*", "agents*", "orchestrator*", "schemas*", "services*", "llm*", "verification*", "storage*", "experiments*", "dashboard*", "security_tests*", "infrastructure*", "dummy_apps*", "config*"]
+include = ["backend*", "agents*", "orchestrator*", "schemas*", "services*", "verification*", "dashboard*", "security_tests*", "infrastructure*", "dummy_apps*", "config*"]
 exclude = ["tests*", "docs*"]
 
 [tool.pytest.ini_options]

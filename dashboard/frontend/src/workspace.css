@@ -127,7 +127,7 @@ select,select option { background-color:var(--card); color:var(--foreground); fo
 .red-findings .table-wrap { position:relative; max-width:100%; overflow:auto; }
 .red-findings table { min-width:680px; }
 .table-wrap[tabindex]:focus-visible { outline:3px solid var(--color-focus); outline-offset:2px; }
-[data-slot="button"], .ui-button, .preview-controls .ui-button {
+[data-slot="button"], .ui-button {
   box-sizing:border-box; border:1px solid var(--border); border-radius:8px;
   font-weight:500; box-shadow:none!important; text-decoration:none;
   transition:background-color .18s,border-color .18s,transform .18s;
@@ -148,12 +148,10 @@ select,select option { background-color:var(--card); color:var(--foreground); fo
 .utility-bar .theme-toggle:hover { background:var(--muted); }
 :root:not([data-theme="dark"]) .sidebar { background:#edf1f5; border-color:var(--border); box-shadow:none; --sidebar-foreground:#243247; }
 :root:not([data-theme="dark"]) .sidebar nav .nav,
-:root:not([data-theme="dark"]) .sidebar-footer .sidebar-system,
 :root:not([data-theme="dark"]) .sidebar-workspace-label,
 :root:not([data-theme="dark"]) .rail-toggle { color:#43536a; }
 :root:not([data-theme="dark"]) .sidebar nav .nav svg { color:inherit; }
-:root:not([data-theme="dark"]) .sidebar nav .nav.active,
-:root:not([data-theme="dark"]) .sidebar-footer .sidebar-system.active { background:#dae3ef; color:#223f69; }
+:root:not([data-theme="dark"]) .sidebar nav .nav.active { background:#dae3ef; color:#223f69; }
 :root:not([data-theme="dark"]) .sidebar nav .nav:hover { background:#e0e7f0; color:#243247; }
 .dashboard-button { margin-bottom:16px; color:var(--foreground); }
 .dashboard-button:hover { transform:translateX(-2px); }

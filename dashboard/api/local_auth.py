@@ -63,7 +63,7 @@ class RequireLocalSession:
             scope["type"] == "http"
             and path.startswith("/api/")
             and not path.startswith("/api/auth/")
-            and path != "/api/console/status"
+            and path != "/api/health"
             and not self.sessions.valid(Request(scope).cookies.get(COOKIE))
         ):
             await JSONResponse(

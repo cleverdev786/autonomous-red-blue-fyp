@@ -1,187 +1,32 @@
+from tests.red_support import NOW, build_environment
+
 """T22 model-free Red stage coordinator state-machine tests."""
 
-import hashlib
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from orchestrator.policy_engine import StandardRedPolicy
 from orchestrator.red_team_flow import (
     RedStageBlocked,
     RedStageCoordinator,
     RedStageExecutionError,
 )
 from schemas.red_team import (
-    ExecutionWork,
-    ExecutionWorkResult,
-    PlanningWork,
     PlanningWorkResult,
-    ReconnaissanceWork,
     ReconnaissanceWorkResult,
-    RedEndpointCandidate,
-    VerificationWork,
     VerificationWorkResult,
 )
 from schemas.red_team_state import (
-    AssessmentDTO,
     AssessmentState,
-    CoverageDTO,
     CoverageGapDTO,
-    FindingDTO,
-    OperationDTO,
-    PlanVersionDTO,
-    ReceiptDTO,
     StageDTO,
     StageState,
     StageTransitionEventDTO,
 )
 from services.red_assessment_store import RedAssessmentStore
 from services.red_evidence_store import EvidenceDenied, RedEvidenceStore
-from services.target_registry import TargetRegistry
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 10, 28, 18, tzinfo=UTC)
-
-
-def build_environment(tmp_path, *, mode="autonomous", workers=None):
-    registry = TargetRegistry.from_directories(
-        targets_dir=ROOT / "config/targets",
-        security_tests_dir=ROOT / "config/security_tests",
-    )
-    authorization = StandardRedPolicy(
-        registry=registry, budget_file=ROOT / "config/red_standard.json",
-    ).freeze(
-        assessment_id=f"as-t22-{mode}",
-        approval_id=f"approval-t22-{mode}",
-        target_id="vulnerable-store",
-    )
-    store = RedAssessmentStore(tmp_path / f"{mode}.sqlite3")
-    store.create(
-        AssessmentDTO(
-            scope=authorization.scope,
-            mode=mode,
-            status="running",
-            workflow_complete=False,
-            coverage=CoverageDTO(),
-        ),
-        authorization,
-        request_id=f"request-t22-{mode}",
-    )
-    candidate = RedEndpointCandidate(
-        candidate_id="candidate-xss",
-        method="GET",
-        path="/scenarios/xss/search",
-        parameter_names=("q",),
-        source="registered",
-        observed_at=NOW,
-    )
-    store.add_candidate(authorization.scope.assessment_id, candidate)
-    surface = store.record_surface(
-        authorization.scope, candidates=(candidate,), observed_at=NOW,
-    )
-    plan = PlanVersionDTO(
-        scope=authorization.scope,
-        plan_version="plan-t22",
-        surface_revision=surface.surface_revision,
-        status="approved",
-        plan_digest="c" * 64,
-    )
-    store.add_plan(plan)
-    operation = OperationDTO(
-        scope=authorization.scope,
-        operation_id="operation-t22",
-        plan_version=plan.plan_version,
-        candidate_id=candidate.candidate_id,
-        test_id="xss-reflection-001",
-        status="approved",
-    )
-    store.add_operation(operation)
-    journal = RedEvidenceStore(store, tmp_path / f"{mode}-evidence")
-    receipt = ReceiptDTO(
-        scope=authorization.scope,
-        receipt_id="receipt-t22",
-        operation_id=operation.operation_id,
-        plan_version=plan.plan_version,
-        test_id=operation.test_id,
-        run_id="run-t22",
-        target_revision=authorization.scope.target_fingerprint,
-        recorded_at=NOW,
-        source="controlled_http",
-        status="completed",
-        request_count=0,
-        exchanges=(),
-        raw_response_sha256=hashlib.sha256(b"t22").hexdigest(),
-        evidence_id="evidence-t22",
-    )
-    journal.add_receipt_with_evidence(
-        receipt,
-        data={
-            "operation_id": operation.operation_id,
-            "test_id": operation.test_id,
-            "status": "completed",
-        },
-    )
-    journal._record_verified_finding(
-        FindingDTO(
-            scope=authorization.scope,
-            finding_id="finding-t22",
-            operation_id=operation.operation_id,
-            status="inconclusive",
-            oracle_id="unescaped-reflection-evidence-001",
-            evidence_receipt_ids=(receipt.receipt_id,),
-        )
-    )
-    tasks = (
-        ReconnaissanceWork(scope=authorization.scope),
-        PlanningWork(
-            scope=authorization.scope,
-            surface_revision=surface.surface_revision,
-            candidates=(candidate,),
-            vetted_test_ids=(operation.test_id,),
-        ),
-        ExecutionWork(
-            scope=authorization.scope,
-            plan_version=plan.plan_version,
-            operation_id=operation.operation_id,
-        ),
-        VerificationWork(
-            scope=authorization.scope,
-            plan_version=plan.plan_version,
-            operation_id=operation.operation_id,
-            receipt_ids=(receipt.receipt_id,),
-            oracle_id="unescaped-reflection-evidence-001",
-        ),
-    )
-    default_workers = {
-        "reconnaissance": lambda task: ReconnaissanceWorkResult(
-            scope=task.scope, candidates=(candidate,),
-        ),
-        "planning": lambda task: PlanningWorkResult(
-            scope=task.scope,
-            plan_version=plan.plan_version,
-            operation_ids=(operation.operation_id,),
-        ),
-        "execution": lambda task: ExecutionWorkResult(
-            scope=task.scope,
-            plan_version=task.plan_version,
-            operation_id=task.operation_id,
-            receipt_ids=(receipt.receipt_id,),
-        ),
-        "verification": lambda task: VerificationWorkResult(
-            scope=task.scope,
-            plan_version=task.plan_version,
-            operation_id=task.operation_id,
-            outcome="inconclusive",
-            evidence_receipt_ids=(receipt.receipt_id,),
-        ),
-    }
-    coordinator = RedStageCoordinator(
-        journal=journal,
-        workers=workers or default_workers,
-        clock=lambda: NOW,
-    )
-    return coordinator, journal, tasks, default_workers
 
 
 def test_autonomous_normal_path_persists_typed_before_and_after_events(tmp_path):

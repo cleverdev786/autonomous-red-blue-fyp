@@ -20,7 +20,7 @@ from schemas.red_team_state import AssessmentDTO, CoverageDTO, StageState
 from services.red_assessment_queue import QueueDenied, RedAssessmentQueue
 from services.red_assessment_store import RedAssessmentStore
 from services.target_registry import TargetRegistry
-from tests.test_red_orchestrator_states import build_environment
+from tests.red_support import build_environment
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 10, 29, 9, tzinfo=UTC)

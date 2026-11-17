@@ -1,135 +1,23 @@
-# DOCKER LAB
+# Controlled Docker lab
 
-## Purpose
+`compose.yaml` defines the registered default lab: `vulnerable-store` and `controlled-executor` on an internal network. Only the app's loopback port 8000 is published. The dashboard itself runs locally on port 8090.
 
-Milestone 5 isolates the deliberately vulnerable application and future
-security-test execution path inside Docker.
+`compose.isolated.yaml` is a complete standalone acceptance lab with distinct resource names and no published app port. Do not combine it with the default file as an override. Current identities and exact isolation-only differences are checked by `services/lab_isolation.py`.
 
-## Runtime Services
+`compose.zap.yaml` is the on-demand ZAP overlay for the default lab. It adds a confined target request gate, digest-pinned scanner, internal-only networking and bounded resources. It is not a general scanner API or authorization to run an active scan.
 
-### `vulnerable-store`
-
-Runs the local deliberately vulnerable FastAPI app.
-
-Host access:
-
-```text
-http://127.0.0.1:8000
-```
-
-The port is intentionally bound to loopback only.
-
-### `controlled-executor`
-
-A restricted container reserved for the deterministic security-test harness.
-
-At Milestone 5 it runs only an idle process plus fixed health/isolation probes.
-It does **not** yet implement attack execution.
-
-It has:
-
-- no published port;
-- no host bind mount;
-- no Docker socket;
-- read-only root filesystem;
-- dropped Linux capabilities;
-- `no-new-privileges`;
-- CPU, memory, and PID limits;
-- only the internal lab network.
-
-## Network
-
-```text
-security-lab
-```
-
-Compose config:
-
-```yaml
-internal: true
-attachable: false
-```
-
-Both services use only this network.
-
-## Runtime Data
-
-The dummy app receives one named volume:
-
-```text
-store-runtime:/runtime
-```
-
-The application source remains part of the read-only image.
-
-Runtime SQLite and synthetic scenario files live under `/runtime`.
-
-## Start
-
-Linux:
+## Offline configuration verification
 
 ```bash
-bash scripts/start_environment.sh
+docker compose -f compose.yaml config --quiet
+docker compose -f compose.isolated.yaml config --quiet
+docker compose -f compose.yaml -f compose.zap.yaml --profile zap config --quiet
 ```
 
-Windows PowerShell:
+These validate configuration without starting, building, resetting or stopping containers. [Build provenance](ISOLATED_IMAGE_BUILD_PROVENANCE.md) describes the pinned image/wheel checks. [Safety](SAFETY.md) describes runtime controls.
 
-```powershell
-.\scripts\start_environment.ps1
-```
+## Live operations
 
-## Verify Isolation
+Start the normal app/lab through `./launch-mars.sh`; stop through `./stop-mars.sh`. Separate live acceptance needs explicit authorization and independently reviewed runtime identities. Do not run an unrestricted scanner, expose the Docker socket, use host networking, attach unrelated containers or prune Docker resources.
 
-Linux:
-
-```bash
-bash scripts/verify_docker_isolation.sh
-```
-
-Windows:
-
-```powershell
-.\scripts\verify_docker_isolation.ps1
-```
-
-The runtime probe verifies:
-
-1. `controlled-executor` can reach `vulnerable-store`;
-2. the executor cannot reach a fixed public HTTP probe destination.
-
-## Full Reset
-
-Linux:
-
-```bash
-bash scripts/reset_environment.sh
-```
-
-Windows:
-
-```powershell
-.\scripts\reset_environment.ps1
-```
-
-The reset deletes the runtime named volume and recreates the services, forcing
-the application to seed a clean synthetic state.
-
-## Important Build-vs-Runtime Distinction
-
-The Docker image build may require normal internet access to obtain the trusted
-Python base image and declared Python packages.
-
-The safety requirement applies to the **runtime controlled security-test
-container**, whose Compose network is externally isolated.
-
-## Do Not Change Without Reviewing the Threat Model
-
-Do not:
-
-- add `network_mode: host`;
-- set `privileged: true`;
-- mount the Docker socket;
-- mount the whole host repository into the executor;
-- connect the executor to another non-internal network;
-- publish an executor port;
-- change the vulnerable app port binding from `127.0.0.1` to `0.0.0.0`.
+All lab files are synthetic. The default lab initializes its baseline on startup. Reset scripts deliberately remove that lab's synthetic volume and recreate the baseline; they are not part of normal shutdown or automatic error recovery.

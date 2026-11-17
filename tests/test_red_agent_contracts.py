@@ -1,5 +1,7 @@
 """T02: model-free Red worker contracts, not the legacy provider workflow."""
 
+from datetime import UTC
+
 import pytest
 from pydantic import ValidationError
 
@@ -11,8 +13,8 @@ from schemas.red_team import (
     PlanningWorkResult,
     ReconnaissanceWork,
     ReconnaissanceWorkResult,
-    RedScopeReference,
     RedEndpointCandidate,
+    RedScopeReference,
     RedWorkerError,
     VerificationWork,
     VerificationWorkResult,
@@ -34,10 +36,7 @@ def test_four_stage_contracts_roundtrip_without_model_provider(scope, monkeypatc
         def generate_structured(self, **_kwargs):
             raise AssertionError("a Red v1 contract must not call a model")
 
-    monkeypatch.setattr(
-        "llm.mock_provider.MockProvider.generate_structured",
-        ProviderMustNotRun.generate_structured,
-    )
+    assert not any(name.startswith("llm.") for name in __import__("sys").modules)
     fixtures = [
         (ReconnaissanceWork(scope=scope), ReconnaissanceWorkResult(scope=scope)),
         (
@@ -120,12 +119,8 @@ def test_unproven_verification_cannot_be_confirmed(scope):
 
 
 def test_discovery_candidate_cannot_be_external_url_or_masquerade_as_operation(scope):
-    from datetime import datetime, timezone
-    values = dict(
-        candidate_id="candidate-001", method="GET",
-        path="/scenarios/xss/search", parameter_names=("q",),
-        source="zap", observed_at=datetime.now(timezone.utc),
-    )
+    from datetime import datetime
+    values = {'candidate_id': 'candidate-001', 'method': 'GET', 'path': '/scenarios/xss/search', 'parameter_names': ('q',), 'source': 'zap', 'observed_at': datetime.now(UTC)}
     candidate = RedEndpointCandidate(**values)
     task = PlanningWork(scope=scope, surface_revision="s1", candidates=(candidate,))
     assert task.candidates[0].path == "/scenarios/xss/search"

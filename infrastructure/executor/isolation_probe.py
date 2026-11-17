@@ -15,13 +15,12 @@ import json
 from urllib.error import URLError
 from urllib.request import urlopen
 
-
 INTERNAL_HEALTH_URL = "http://vulnerable-store:8000/health"
 PUBLIC_PROBE_URL = "http://example.com/"
 
 
 def verify_internal_app() -> None:
-    with urlopen(INTERNAL_HEALTH_URL, timeout=3) as response:  # noqa: S310 - fixed lab URL
+    with urlopen(INTERNAL_HEALTH_URL, timeout=3) as response:
         if response.status != 200:
             raise RuntimeError(f"Internal app returned HTTP {response.status}.")
         payload = json.loads(response.read().decode("utf-8"))
@@ -31,7 +30,7 @@ def verify_internal_app() -> None:
 
 def verify_public_internet_blocked() -> None:
     try:
-        with urlopen(PUBLIC_PROBE_URL, timeout=3):  # noqa: S310 - fixed negative probe URL
+        with urlopen(PUBLIC_PROBE_URL, timeout=3):
             pass
     except (OSError, URLError, TimeoutError):
         return

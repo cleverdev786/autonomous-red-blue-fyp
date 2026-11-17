@@ -41,11 +41,13 @@ def fixture(tmp_path):
     locked = (repo / FILES[2]).read_text().splitlines()
     pattern = re.compile(r"^([a-z0-9-]+)==([a-zA-Z0-9.+!_-]+) --hash=sha256:([0-9a-f]{64})$")
     packages = [pattern.fullmatch(line) for line in locked if line and not line.startswith("#")]
-    assert len(packages) == 33 and all(packages)
+    assert len(packages) == 30 and all(packages)
     rows = [
         {"name": item[1], "version": item[2], "sha256": item[3]}
         for item in packages
     ]
+    rows.extend({"name": name, "version": "1.0.0", "sha256": "a" * 64}
+                for name in ("gitpython", "gitdb", "smmap"))
     pyproject = tomllib.loads((repo / "pyproject.toml").read_text())
     requirements = (
         pyproject["project"]["dependencies"]

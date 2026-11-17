@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from dashboard.api.console import create_console_app
+from dashboard.api.local_auth import RequireLocalSession
 from orchestrator.policy_engine import StandardRedPolicy
 from schemas.red_team import RedEndpointCandidate
 from schemas.red_team_state import AssessmentDTO, CoverageDTO
@@ -99,8 +100,8 @@ def site(tmp_path, monkeypatch):
         occurred_at=observed_at,
     )
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=state_db,
     )
     return app, state_db, populated.scope, empty.scope, get_only.scope
@@ -116,11 +117,16 @@ def _database_bytes(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _get(app, path: str, *, headers: dict[str, str]):
+def _get(app, path: str, *, headers: dict[str, str], authenticated=True):
     async def request():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            return await client.get(path, headers=headers)
+            supplied = headers
+            if authenticated:
+                sessions = next(item.kwargs["sessions"] for item in app.user_middleware
+                                if item.cls is RequireLocalSession)
+                supplied = {**headers, "Cookie": f"mars_session={sessions.create()}"}
+            return await client.get(path, headers=supplied)
 
     return asyncio.run(request())
 
@@ -215,8 +221,8 @@ def test_preview_applies_frozen_assessment_method_scope(site):
 @pytest.mark.parametrize(
     "headers,expected,code",
     [
-        ({}, 401, "unauthorized"),
-        ({"Authorization": "Bearer invalid", "Origin": ORIGIN}, 401, "unauthorized"),
+        ({}, 401, "login_required"),
+        ({"Authorization": "Bearer invalid", "Origin": ORIGIN}, 401, "login_required"),
         (
             {"Authorization": f"Bearer {TOKEN}", "Origin": "https://evil.example"},
             403,
@@ -224,7 +230,7 @@ def test_preview_applies_frozen_assessment_method_scope(site):
         ),
     ],
 )
-def test_preview_access_fails_closed_without_trusted_operator(site, headers, expected, code):
+def test_preview_requires_session_and_trusted_origin(site, headers, expected, code):
     app, state_db, _, _, _ = site
     before = _database_bytes(state_db)
 
@@ -232,6 +238,7 @@ def test_preview_access_fails_closed_without_trusted_operator(site, headers, exp
         app,
         "/api/red/operator/assessments/as-populated/reconnaissance-preview",
         headers=headers,
+        authenticated=expected != 401,
     )
 
     assert response.status_code == expected
@@ -258,12 +265,12 @@ def test_invalid_or_unknown_assessment_is_not_disclosed(site, assessment_id):
     assert _database_bytes(state_db) == before
 
 
-def test_unconfigured_operator_cannot_read_preview(site, monkeypatch):
+def test_local_session_reads_without_retired_bearer_configuration(site, monkeypatch):
     _, state_db, _, _, _ = site
     monkeypatch.delenv("MARS_RED_OPERATOR_TOKEN")
     app = create_console_app(
-        database_path=state_db.with_name("missing.db"),
-        mars_workspace_db=state_db.with_name("mars-other.db"),
+
+
         red_state_db=state_db,
     )
     response = _get(
@@ -271,16 +278,16 @@ def test_unconfigured_operator_cannot_read_preview(site, monkeypatch):
         "/api/red/operator/assessments/as-populated/reconnaissance-preview",
         headers=_headers(),
     )
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "operator_unconfigured"
+    assert response.status_code == 200
+    assert response.json()["execution_enabled"] is False
 
 
 def test_missing_state_database_is_not_created_by_preview(site, tmp_path):
     _, _, _, _, _ = site
     missing = tmp_path / "missing-red.sqlite3"
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars-other.db",
+
+
         red_state_db=missing,
     )
 

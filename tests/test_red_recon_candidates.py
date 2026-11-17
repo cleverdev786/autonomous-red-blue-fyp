@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from agents.red.reconnaissance import ReconnaissanceAgent
 from services.reconnaissance_service import ReconnaissanceService, ZapObservation
 from services.target_registry import TargetRegistry, UnknownTargetError
 
@@ -116,14 +115,6 @@ def test_unregistered_target_rejected(service):
         )
 
 
-def test_agent_deterministic_bridge_never_executes(service):
-    result = ReconnaissanceAgent.map_observations(
-        service=service,
-        target_id="vulnerable-store",
-        observations=[obs("/health")],
-        observed_at=NOW,
-    )
-    assert result.candidates[0].candidate.path == "/health"
 
 
 def test_seeded_registered_recon_inherits_standard_budget(service, monkeypatch):

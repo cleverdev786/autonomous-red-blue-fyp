@@ -1,74 +1,20 @@
+from tests.red_support import NOW, authorize, build_supervisor, resources
+
 """T25 authorized Manual and Autonomous dispatch tests."""
 
 from datetime import timedelta
 
 import pytest
 
-from orchestrator.red_team_flow import RedQueuedStageRunner
-from schemas.red_queue import QueueResourceDTO
 from schemas.red_team import RedEndpointCandidate
 from schemas.red_team_state import (
-    AssessmentDTO,
     AssessmentState,
     FindingDTO,
     OperationDTO,
 )
-from services.red_assessment_queue import RedAssessmentQueue
 from services.red_assessment_supervisor import (
-    RedAssessmentSupervisor,
     RedDispatchDenied,
 )
-from tests.test_red_orchestrator_states import NOW, build_environment
-
-
-def build_supervisor(tmp_path, *, mode):
-    coordinator, journal, tasks, _ = build_environment(tmp_path, mode=mode)
-    snapshot, _ = journal.store.load(tasks[0].scope.assessment_id)
-    awaiting = AssessmentDTO.model_validate(snapshot.assessment.model_copy(update={
-        "status": AssessmentState.AWAITING_AUTHORIZATION,
-        "workflow_complete": False,
-    }))
-    with journal.store._connect() as db:
-        db.execute(
-            """UPDATE red_assessments SET assessment_json=?
-               WHERE assessment_id=?""",
-            (awaiting.model_dump_json(), tasks[0].scope.assessment_id),
-        )
-    queue = RedAssessmentQueue(journal.store)
-    runner = RedQueuedStageRunner(
-        queue=queue,
-        coordinator=coordinator,
-        clock=lambda: NOW + timedelta(minutes=10),
-    )
-    return (
-        RedAssessmentSupervisor(queue=queue, runner=runner),
-        journal,
-        tasks,
-    )
-
-
-def resources():
-    return (
-        QueueResourceDTO(resource_class="light"),
-        QueueResourceDTO(resource_class="light"),
-        QueueResourceDTO(
-            resource_class="docker",
-            requests=2,
-            runtime_seconds=30,
-            cpu_cores=0.5,
-            memory_mb=512,
-        ),
-        QueueResourceDTO(resource_class="light"),
-    )
-
-
-def authorize(supervisor, task, mode):
-    return supervisor.authorize(
-        task.scope,
-        approval_id=f"approval-t22-{mode}",
-        command_id=f"authorize-{mode}",
-        authorized_at=NOW,
-    )
 
 
 def test_autonomous_requires_one_explicit_authorization_and_completes(tmp_path):

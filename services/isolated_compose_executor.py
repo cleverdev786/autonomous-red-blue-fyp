@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from schemas.registered_red_observation import REGISTERED, observe_registered_result
 from security_tests.registry import SecurityTestRegistry
-from services.isolated_compose_mock_adapter import (
+from services.lab_isolation import (
     APP_CONTAINER,
     EXECUTOR_CONTAINER,
     IMAGE,
@@ -62,7 +62,7 @@ CONTAINER_FILES = (
 )
 HOST_FILES = CONTAINER_FILES + (
     "compose.yaml", ISOLATED_COMPOSE, "dummy_apps/vulnerable_store/Dockerfile",
-    "config/verification-policy.json", "pyproject.toml",
+    "pyproject.toml",
 )
 
 

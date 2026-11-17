@@ -8,7 +8,7 @@ from typing import TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from schemas.common import Identifier, NonEmptyText, PolicyReasonCode
+from schemas.common import Identifier
 
 
 class ApplicationEventType(str, Enum):
@@ -21,28 +21,11 @@ class ApplicationEventType(str, Enum):
     APPLICATION_ERROR = "application_error"
 
 
-class AuditPolicyDecision(str, Enum):
-    """Deterministic policy outcome recorded by the audit service."""
-
-    ALLOWED = "allowed"
-    BLOCKED = "blocked"
-    NOT_APPLICABLE = "not_applicable"
-
-
-class AuditExecutionStatus(str, Enum):
-    """Execution state for one audited sensitive operation."""
-
-    AUTHORIZED = "authorized"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-    BLOCKED = "blocked"
-
-
 LogAttributeValue: TypeAlias = str | int | float | bool | None
 
 
 class ApplicationLogEvent(BaseModel):
-    """Normalized Blue-facing application observation with run correlation."""
+    """Normalized application observation with run correlation."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -61,36 +44,3 @@ class ApplicationLogEvent(BaseModel):
         max_length=20,
     )
     error_type: Identifier | None = None
-
-
-class LogReadResult(BaseModel):
-    """Validated application events and bounded parser diagnostics for one run."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    target_id: Identifier
-    run_id: Identifier
-    events: tuple[ApplicationLogEvent, ...] = ()
-    ignored_line_count: int = Field(default=0, ge=0)
-    malformed_line_count: int = Field(default=0, ge=0)
-    duplicate_event_count: int = Field(default=0, ge=0)
-
-
-class AuditEvent(BaseModel):
-    """Append-oriented record for one trusted sensitive operation."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    event_id: Identifier
-    timestamp: datetime
-    run_id: Identifier
-    component: Identifier
-    actor_type: Identifier
-    operation: Identifier
-    target: NonEmptyText
-    policy_decision: AuditPolicyDecision
-    policy_reason: PolicyReasonCode | None = None
-    execution_status: AuditExecutionStatus
-    duration_ms: int = Field(default=0, ge=0)
-    evidence_reference: str | None = Field(default=None, max_length=1000)
-    error_code: Identifier | None = None

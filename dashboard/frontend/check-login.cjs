@@ -1,20 +1,11 @@
+const {compile, load} = require("./test-support.cjs");
 "use strict";
 const assert = require("node:assert/strict");
-const esbuild = require("esbuild");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-const { createRequire } = require("node:module");
-const path = require("node:path");
 
-const built = esbuild.buildSync({
-  entryPoints: ["src/LoginScreen.tsx"], bundle: true, platform: "node",
-  format: "cjs", write: false, logLevel: "silent", packages: "external", jsx: "automatic",
-  define: { "import.meta.env.VITE_API_BASE_URL": "undefined" },
-});
-const loaded = { exports: {} };
-new Function("module", "exports", "require", built.outputFiles[0].text)(
-  loaded, loaded.exports, createRequire(path.resolve("package.json")),
-);
+const loaded = {exports: compile("src/LoginScreen.tsx")};
+
 const html = renderToStaticMarkup(React.createElement(loaded.exports.LoginScreen, {
   checking: false, onSignedIn() {},
 }));

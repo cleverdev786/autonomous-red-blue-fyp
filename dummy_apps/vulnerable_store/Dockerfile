@@ -16,7 +16,6 @@ COPY agents ./agents
 COPY orchestrator ./orchestrator
 COPY schemas ./schemas
 COPY services ./services
-COPY llm ./llm
 COPY dummy_apps ./dummy_apps
 COPY infrastructure ./infrastructure
 COPY security_tests ./security_tests

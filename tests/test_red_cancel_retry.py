@@ -19,8 +19,7 @@ from services.zap_adapter import (
     TargetedZapOperation,
     ZapAdapterDenied,
 )
-from tests.test_red_orchestrator_states import NOW, build_environment
-from tests.test_red_real_execution import build_execution_env
+from tests.red_support import NOW, build_environment, build_execution_env
 
 
 def test_cancel_before_start_revokes_queue_and_is_idempotent(tmp_path):

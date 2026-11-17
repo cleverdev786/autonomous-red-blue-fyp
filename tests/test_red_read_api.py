@@ -170,8 +170,8 @@ def site(tmp_path, monkeypatch):
         occurred_at=NOW,
     )
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=state_db,
     )
     return app, state_db, active.scope, cancelled.scope
@@ -675,8 +675,8 @@ def test_missing_state_database_is_not_created_by_reads(tmp_path, monkeypatch):
     monkeypatch.setenv("MARS_RED_OPERATOR_TOKEN", TOKEN)
     missing = tmp_path / "missing-red.sqlite3"
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=missing,
     )
 

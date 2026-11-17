@@ -1,181 +1,39 @@
-# MARS Red Team operator runbook
+# Red Team operator runbook
 
-This runbook operates the model-free Red Team release against the repository's deliberately vulnerable local application. It does not authorize testing any other target.
+## Start and stop
 
-## Safety boundary
+Build the frontend and install the project's development dependencies as described in [README](../README.md). Run `./launch-mars.sh`, then sign in at `http://127.0.0.1:8090/dashboard/` with the separately supplied local credentials. No model, research database or operator bearer token is required. `GET /api/health` is the launcher's minimal app readiness endpoint.
 
-- The only enabled target is `vulnerable-store` from `config/targets/vulnerable-store.json`.
-- The only supported vulnerability classes are SQL injection, reflected XSS, and path traversal.
-- The only executable tests are the three registered IDs in `config/security_tests/`.
-- Do not substitute a hostname, URL, Compose project, test ID, payload, or container.
-- Do not expose the vulnerable application or ZAP API beyond loopback/internal Docker networks.
-- ZAP observations are never confirmed findings by themselves.
+The launcher starts only the default registered lab and local dashboard. ZAP remains on-demand. `./stop-mars.sh` verifies its recorded dashboard PID before sending TERM, then stops the default Compose project. The named lab volume is retained; the lab's startup reset initializes its synthetic baseline. Red database/evidence state is separate from that lab volume.
 
-## Prerequisites
+## Assessment journey
 
-- Linux with Docker Engine and Docker Compose
-- Python 3.11 or newer and the repository `.venv`
-- Node.js only when rebuilding the React application
-- A checkout of this repository with no unreviewed changes to target or test registries
+1. Open Overview or Red Team and inspect the registered target/history.
+2. Choose Manual or Autonomous mode and review the fixed target, SQLi/XSS/traversal classes, allowed methods and Standard budget.
+3. Create the draft and explicitly authorize it. Autonomous mode then starts its ordered stages; Manual mode exposes individual stage controls.
+4. Follow reconnaissance, planning, execution and verification. Inspect findings, evidence, coverage gaps and the event timeline.
+5. Use Stop to cancel scheduling. Rerunning reconnaissance makes dependent plans stale; planning must be repeated before execution.
 
-Install development dependencies once:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
-cd dashboard/frontend
-npm ci
-npm run build
-```
-
-## Start and stop the complete local stack
-
-Double-click `MARS Dashboard.desktop`, or run:
-
-```bash
-./launch-mars.sh
-```
-
-The launcher validates Python dependencies, builds/starts the two services in `compose.yaml`, waits for their health checks, starts `backend.app:app` on `127.0.0.1:8090`, and opens `http://127.0.0.1:8090/dashboard/`. The services are:
-
-- `fyp-vulnerable-store`: synthetic vulnerable application, loopback port 8000
-- `fyp-controlled-executor`: internal registered-test executor with no published port
-- MARS FastAPI/React application: loopback port 8090
-
-ZAP is deliberately excluded from normal startup because it is an on-demand, approval-gated tool.
-
-Stop the stack using the desktop entry's **Stop MARS services** action, or:
-
-```bash
-./stop-mars.sh
-```
-
-Shutdown sends `TERM` only to the PID recorded by the MARS launcher after verifying its working directory and command line. It then runs Compose `down --remove-orphans` for `compose.yaml`. The named application volume is preserved.
-
-## Local access
-
-Sign in once through the application-wide login page. The default username is
-`malaika`; use the separately supplied local password. The backend stores no
-plaintext password and issues an HttpOnly same-site session cookie. Red
-mutations still require an allowed local Origin, a server-issued CSRF token,
-JSON content, and unique request IDs.
+The active assessment keeps its original mode/authorization. Opening or refreshing a page does not execute work. When multiple operations are eligible, Manual execution requires selecting the operation. A suspected observation is not a confirmed vulnerability.
 
 ## Standard profile
 
-`config/red_standard.json` is server-authoritative:
+The server-owned `config/red_standard.json` limits are 24 HTTP requests, 12 crawl requests, 3 tests, 180 seconds, one parallel operation, depth 2, zero automatic retries, 0.5 CPU core and 512 MiB memory. Browser input cannot increase them.
 
-| Limit | Value |
-| --- | ---: |
-| HTTP requests | 24 |
-| Crawl requests | 12 |
-| Registered tests | 3 |
-| Runtime | 180 seconds |
-| Parallel operations | 1 |
-| Crawl depth | 2 |
-| Automatic retries | 0 |
-| CPU | 0.5 core |
-| Memory | 512 MiB |
+History supports filtering, sorting, search, pagination and single/bulk deletion of terminal records. Active records/leases block deletion; audit evidence remains available through assessment-scoped finding links.
 
-The browser cannot increase these values. A timeout or ambiguous execution is retained as inconclusive and is not silently replayed.
+## State and troubleshooting
 
-## Run an assessment
+- Red state: `~/.local/state/mars/red_assessments.sqlite3`, with adjacent protected evidence directory.
+- Launcher PID/log: `${XDG_STATE_HOME:-~/.local/state}/sentinel-fyp/`.
+- Check `docker compose -f compose.yaml ps` and `/api/health` separately: app readiness does not prove lab health.
+- Origin/CSRF errors require the local app and a current session/challenge. Stale plans require Planning again. Missing evidence must remain unavailable, never reconstructed as successful execution.
+- If port 8090 is occupied, identify the owner; do not kill an unrelated process. The stop script refuses a PID that is not its dashboard.
 
-1. Open **Red Team** in the dashboard.
-2. Supply the operator token.
-3. Select the registered `vulnerable-store` target and Manual or Autonomous mode.
-4. Review the fixed target, three classes, methods, and Standard budget.
-5. Create the draft, then authorize it. Autonomous mode starts immediately;
-   Manual mode exposes its individual stage controls.
+## Explicit live verification and reset
 
-Manual mode runs Reconnaissance, Planning, Execution, and Verification through separate controls. Rerunning reconnaissance makes the earlier plan stale; plan again before execution.
+Live acceptance is opt-in and requires task-specific authorization. See [testing](TESTING.md) and [Docker lab](DOCKER_LAB.md). No live scan, reset, image build or data deletion is implied by a code/test cleanup.
 
-Autonomous mode progresses through the same four deterministic workers and policy checks. Its mode and authorization are fixed for the active assessment. **Stop** remains available and cancels queued work without deleting evidence.
+Use reset scripts only for deliberately authorized synthetic lab resets. They delete that lab's synthetic state; capture evidence first and never repoint them at another Compose project. Normal shutdown preserves the volume.
 
-An assessment marked `completed_with_limitations` is not a claim that the target is safe. Inspect coverage gaps, suspected observations, and unavailable authenticated routes.
-
-## Reproduce the acceptance workflow
-
-The acceptance fixture uses the standalone `compose.isolated.yaml` project. It has independent container, network, image, and volume identities and publishes no host port. Do not combine it with `compose.yaml` as an override.
-
-```bash
-docker compose -f compose.isolated.yaml config -q
-docker compose -f compose.isolated.yaml up -d --no-build --wait
-MARS_RUN_T34_E2E=1 \
-MARS_T34_EXPORT=/tmp/mars-red-t34-acceptance.json \
-.venv/bin/pytest -q tests/integration/test_red_t34_e2e.py
-```
-
-The fixture invokes each registered test once in the controlled executor, then verifies Manual and Autonomous orchestration, findings, gaps, receipts, hashes, rerun history, and cancellation. Review the sanitized JSON artifact; it intentionally contains no response bodies or credentials.
-
-Run the adversarial restart/cancellation exercise separately:
-
-```bash
-MARS_RUN_T35_OPERATIONAL=1 \
-MARS_T35_EXPORT=/tmp/mars-red-t35-operational.json \
-.venv/bin/pytest -q tests/integration/test_red_t35_operational.py
-```
-
-This restarts only the controlled executor and fails if unrelated containers change.
-
-## ZAP boundary
-
-The opt-in image is OWASP ZAP 2.17.0 for Linux/amd64, digest-pinned in `compose.zap.yaml` to `sha256:0075662e5c287cf0a68caebabbfea872e5dc461912ad6d7345fa02a290d0ccb6`.
-
-ZAP is short-lived, non-root, read-only, capability-dropped, resource-limited, and attached only to an internal target-gate network. Its API binds to container loopback and is not published. The only active rule admitted by the release is reflected-XSS rule `40012` against the registered GET search endpoint, through the two-request gate. Broad spiders, full active scans, arbitrary rules, redirects, and external targets are denied.
-
-Do not start ZAP manually to bypass the application workflow. `compose.zap.yaml` is an implementation boundary, not blanket scanner authorization.
-
-## State, evidence, and privacy
-
-- MARS workspace state defaults to `~/.local/state/mars/workspace.sqlite3`.
-- Launcher state and logs are under `${XDG_STATE_HOME:-~/.local/state}/sentinel-fyp/`.
-- Red evidence stores hashes, provenance, bounded sanitized excerpts, receipts, findings, gaps, and timeline events.
-- Raw credentials and unsafe filesystem paths are excluded from Red evidence and the UI timeline.
-- `/tmp/mars-red-t34-acceptance.json` and `/tmp/mars-red-t35-operational.json` are disposable acceptance exports; regenerate them when needed.
-- Preserve historical research datasets and experiment evidence. Red acceptance does not requalify the M20 model experiment or authorize M21.
-
-## Reset the vulnerable lab
-
-Normal stop/start preserves the named volume. A reset deletes synthetic lab state and therefore requires deliberate operator intent:
-
-```bash
-bash scripts/reset_environment.sh
-```
-
-That script runs `docker compose down --volumes --remove-orphans` for the default registered lab and recreates it. It must never be pointed at another Compose project. Capture required evidence before resetting.
-
-For the standalone acceptance lab, stop without data deletion using:
-
-```bash
-docker compose -f compose.isolated.yaml down --remove-orphans
-```
-
-Do not add `--volumes` unless you explicitly intend to discard only that isolated lab's synthetic runtime state.
-
-## Troubleshooting
-
-Check service state:
-
-```bash
-docker compose -f compose.yaml ps
-curl --fail http://127.0.0.1:8090/api/console/status
-```
-
-Check the dashboard log:
-
-```bash
-tail -n 100 "${XDG_STATE_HOME:-$HOME/.local/state}/sentinel-fyp/operator.log"
-```
-
-Common failures:
-
-- **Docker unavailable:** start Docker, then rerun the launcher. The complete stack now fails closed instead of opening a partial UI.
-- **Container unhealthy:** inspect `docker compose logs`; do not remove volumes as a first response.
-- **Origin/CSRF failure:** use the local dashboard and a fresh CSRF challenge/request ID.
-- **Stale plan:** rerun Planning after Reconnaissance.
-- **Port 8090 occupied:** stop the known process safely; do not kill an unrelated PID. The stop script refuses processes it cannot identify as MARS.
-- **ZAP unavailable:** leave it unavailable unless the specific workflow has approval. Registered controlled tests remain the confirmation authority.
-
-## Rollback
-
-These changes require no database migration. To roll back the local runtime, stop MARS, check out the prior reviewed revision, rebuild the frontend if its assets changed, and relaunch. Preserve evidence and named Docker volumes unless a separately approved reset is required.
+A completed or completed-with-limitations assessment records workflow/coverage, not a guarantee that the application is safe.

@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 from urllib.request import urlopen
 
-
 HEALTH_URL = "http://vulnerable-store:8000/health"
 
 
 def main() -> None:
-    with urlopen(HEALTH_URL, timeout=3) as response:  # noqa: S310 - fixed local lab URL
+    with urlopen(HEALTH_URL, timeout=3) as response:
         if response.status != 200:
             raise SystemExit(f"Unexpected health status: {response.status}")
         payload = json.loads(response.read().decode("utf-8"))

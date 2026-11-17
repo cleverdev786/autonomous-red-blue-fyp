@@ -1,21 +1,19 @@
 """T07 trusted admission boundary. Tests never send HTTP or run Docker."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from schemas.common import HttpMethod
-
 from orchestrator.policy_engine import StandardRedPolicy
+from schemas.common import HttpMethod
 from schemas.red_team import RedEndpointCandidate, RedPolicyUsage
 from schemas.red_team_state import AssessmentDTO, CoverageDTO, OperationDTO, PlanVersionDTO
 from services.red_admission import AdmissionRequest, TrustedRedAdmission
 from services.red_assessment_store import RedAssessmentStore
 from services.red_evidence_store import RedEvidenceStore
 from services.target_registry import TargetRegistry
-
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://vulnerable-store:8000/scenarios/xss/search"
@@ -44,7 +42,7 @@ def env(tmp_path):
         "as-1", RedEndpointCandidate(
             candidate_id="candidate-1", method="GET",
             path="/scenarios/xss/search", source="registered",
-            observed_at=datetime(2026, 10, 27, tzinfo=timezone.utc),
+            observed_at=datetime(2026, 10, 27, tzinfo=UTC),
         ),
     )
     store.add_plan(
@@ -172,7 +170,7 @@ def test_saved_operation_not_matching_vetted_candidate_is_denied(env):
     admission, request, journal, store, auth = env
     store.add_candidate("as-1", RedEndpointCandidate(
         candidate_id="bad-route", method="GET", path="/health", source="zap",
-        observed_at=datetime(2026, 10, 27, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 10, 27, tzinfo=UTC),
     ))
     store.add_operation(OperationDTO(
         scope=auth.scope, operation_id="op-bad", plan_version="plan-1",
@@ -192,13 +190,12 @@ def test_audit_unavailable_fails_closed(env, monkeypatch):
     assert not admission.check(request, RedPolicyUsage()).allowed
 
 
-
 def test_unapproved_candidate_parameter_is_denied(env):
     admission, request, journal, store, auth = env
     store.add_candidate("as-1", RedEndpointCandidate(
         candidate_id="c-extra", method="GET", path="/scenarios/xss/search",
         parameter_names=("q", "admin_token"), source="zap",
-        observed_at=datetime(2026, 10, 27, tzinfo=timezone.utc),
+        observed_at=datetime(2026, 10, 27, tzinfo=UTC),
     ))
     store.add_operation(OperationDTO(
         scope=auth.scope, operation_id="op-extra", plan_version="plan-1",

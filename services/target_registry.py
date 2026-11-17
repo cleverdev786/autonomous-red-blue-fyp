@@ -64,7 +64,7 @@ class TargetRegistry:
         *,
         targets_dir: Path,
         security_tests_dir: Path,
-    ) -> "TargetRegistry":
+    ) -> TargetRegistry:
         """Load strict JSON definitions from trusted human-controlled folders."""
         target_paths = sorted(targets_dir.glob("*.json"))
         security_test_paths = sorted(security_tests_dir.glob("*.json"))

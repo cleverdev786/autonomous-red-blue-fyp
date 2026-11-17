@@ -34,7 +34,7 @@ class EndpointDefinition(BaseModel):
 
 
 class PatchLimits(BaseModel):
-    """Human-controlled deterministic limits for generated patch preparation."""
+    """Legacy serialized limits retained to preserve existing target fingerprints."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -77,12 +77,12 @@ class TargetDefinition(BaseModel):
         values = value if isinstance(value, tuple) else (value,)
         for item in values:
             normalized = str(item).replace("\\", "/")
-            if normalized.startswith("/") or normalized.startswith("../") or "/../" in normalized:
+            if normalized.startswith(("/", "../")) or "/../" in normalized:
                 raise ValueError("registry paths must be project-relative and must not escape with '..'")
         return value
 
     @model_validator(mode="after")
-    def unique_endpoint_ids(self) -> "TargetDefinition":
+    def unique_endpoint_ids(self) -> TargetDefinition:
         endpoint_ids = [endpoint.endpoint_id for endpoint in self.endpoints]
         if len(endpoint_ids) != len(set(endpoint_ids)):
             raise ValueError("endpoint_id values must be unique within a target")

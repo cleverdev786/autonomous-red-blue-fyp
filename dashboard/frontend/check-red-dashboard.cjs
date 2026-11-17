@@ -1,23 +1,8 @@
+const {compile, load} = require("./test-support.cjs");
 "use strict";
 const assert = require("node:assert/strict");
-const esbuild = require("esbuild");
-const path = require("node:path");
-const { createRequire } = require("node:module");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
-
-function compile(entry) {
-  const built = esbuild.buildSync({
-    entryPoints: [entry], bundle: true, platform: "node", format: "cjs",
-    packages: "external", write: false, jsx: "automatic",
-    define: { "import.meta.env.VITE_API_BASE_URL": "undefined" },
-  });
-  const compiled = { exports: {} };
-  new Function("module", "exports", "require", built.outputFiles[0].text)(
-    compiled, compiled.exports, createRequire(path.resolve("package.json")),
-  );
-  return compiled.exports;
-}
 
 const redApi = compile("src/red/api.ts");
 const redUi = compile("src/red/RedDashboardView.tsx");

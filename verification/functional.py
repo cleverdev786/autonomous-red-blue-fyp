@@ -10,7 +10,6 @@ import httpx
 
 from schemas.verification import VerificationCheckResult, VerificationCheckStatus
 
-
 BASE_URL = "http://vulnerable-store:8000"
 CHECK_IDS = (
     "health",
@@ -28,7 +27,7 @@ def _check(check_id: str, operation: Callable[[], None]) -> VerificationCheckRes
     started = time.monotonic()
     try:
         operation()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - every failed check must produce a failure result
         return VerificationCheckResult(
             check_id=check_id,
             status=VerificationCheckStatus.FAILED,

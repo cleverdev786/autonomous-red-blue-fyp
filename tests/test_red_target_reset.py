@@ -5,11 +5,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_isolated_compose_executor import configured
 
 from services.isolated_compose_executor import IsolatedExecutionBlocked
-
-pytest_plugins = ("test_isolated_compose_executor",)
+from tests.isolated_support import configured
 
 
 def test_committed_execution_evidence_is_required_before_reset(environment) -> None:

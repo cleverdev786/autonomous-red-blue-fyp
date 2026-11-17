@@ -235,7 +235,6 @@ def test_evidence_artifact_is_bounded_and_references_receipt(scope, snapshot):
         })
 
 
-
 def test_fastapi_response_model_matches_expected_contract(snapshot):
     app = FastAPI()
 
@@ -289,7 +288,6 @@ def test_completed_historical_receipt_survives_stale_plan(snapshot):
     })
     assert historic.receipts[0].receipt_id == "r-01"
     assert historic.plans[0].status == "stale"
-
 
 
 def test_finding_verdict_and_gap_transitions():

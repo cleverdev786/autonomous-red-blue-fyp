@@ -1,10 +1,10 @@
+from tests.http_support import ASGIClient
+
 """T08 protected Red operator action contracts. No dispatch or real scan."""
 
-import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 import pytest
 
 from dashboard.api.console import create_console_app
@@ -25,30 +25,6 @@ BODY = {
     "request_id": "review-intent-1",
     "action": "request_review",
 }
-
-
-class ASGIClient:
-    """HTTP-only client; these tests do not require application lifespan effects."""
-
-    def __init__(self, app):
-        self.app = app
-
-    def request(self, method, path, **kwargs):
-        async def send():
-            transport = httpx.ASGITransport(app=self.app)
-            async with httpx.AsyncClient(
-                transport=transport,
-                base_url="http://testserver",
-            ) as client:
-                return await client.request(method, path, **kwargs)
-
-        return asyncio.run(send())
-
-    def get(self, path, **kwargs):
-        return self.request("GET", path, **kwargs)
-
-    def post(self, path, **kwargs):
-        return self.request("POST", path, **kwargs)
 
 
 @pytest.fixture
@@ -104,8 +80,8 @@ def site(tmp_path, monkeypatch):
         )
     )
     app = create_console_app(
-        database_path=tmp_path / "missing-research.db",
-        mars_workspace_db=tmp_path / "mars.db",
+
+
         red_state_db=path,
         require_login=False,
     )
@@ -140,8 +116,8 @@ def test_local_reads_need_no_credential_but_writes_still_require_csrf(site, monk
     assert RedEvidenceStore(store, Path(str(path) + ".evidence")).list_events(scope) == []
     monkeypatch.delenv("MARS_RED_OPERATOR_TOKEN")
     app = create_console_app(
-        database_path=path.with_name("missing.db"),
-        mars_workspace_db=path.with_name("other-mars.db"),
+
+
         red_state_db=path,
         require_login=False,
     )
@@ -191,8 +167,8 @@ def test_replay_same_key_denied_even_after_restart(site):
     assert retry.status_code == 409
     assert retry.json()["error"]["code"] == "duplicate_request"
     app = create_console_app(
-        database_path=path.with_name("missing.db"),
-        mars_workspace_db=path.with_name("other-mars.db"),
+
+
         red_state_db=path,
         require_login=False,
     )
@@ -281,8 +257,8 @@ def test_legacy_short_operator_secret_does_not_disable_local_access(site, monkey
     _, _, _, path = site
     monkeypatch.setenv("MARS_RED_OPERATOR_TOKEN", "short-unsafe-value")
     app = create_console_app(
-        database_path=path.with_name("none.db"),
-        mars_workspace_db=path.with_name("alt.db"),
+
+
         red_state_db=path,
         require_login=False,
     )

@@ -1,10 +1,11 @@
-"""Milestone 7 deterministic security-test harness tests."""
-
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from tests.registered_support import ClientTransportAdapter
+
+"""Milestone 7 deterministic security-test harness tests."""
+
+
 from pathlib import Path
-from typing import Any, Mapping
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,7 +15,7 @@ from dummy_apps.vulnerable_store.app.main import create_app
 from orchestrator.limits import RunLimitTracker
 from orchestrator.policy_engine import PolicyEngine
 from schemas.common import PolicyReasonCode
-from schemas.experiments import ExperimentLimits
+from schemas.limits import ExecutionLimits
 from security_tests.base import RegisteredSecurityTest, RequestStep
 from security_tests.registry import (
     SecurityTestImplementationError,
@@ -29,50 +30,8 @@ from services.controlled_executor import (
 )
 from services.target_registry import TargetRegistry
 
-
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ID = "test-run-001"
-
-
-class ClientTransportAdapter:
-    """Adapter letting unit tests exercise the executor without external network."""
-
-    def __init__(self, client: TestClient) -> None:
-        self.client = client
-        self.calls: list[tuple[str, str]] = []
-
-    def send(
-        self,
-        *,
-        method: str,
-        url: str,
-        query_params: Mapping[str, str],
-        json_body: Mapping[str, Any] | None,
-        timeout_seconds: int,
-        run_id: str,
-        request_id: str,
-    ) -> TransportResponse:
-        self.calls.append((method, url))
-        # Only the path/query from the registry-built URL is used by TestClient.
-        from urllib.parse import urlsplit
-
-        parts = urlsplit(url)
-        response = self.client.request(
-            method,
-            parts.path,
-            params=dict(query_params),
-            json=dict(json_body) if json_body is not None else None,
-            headers={
-                "X-FYP-Run-ID": run_id,
-                "X-FYP-Request-ID": request_id,
-            },
-            follow_redirects=False,
-        )
-        return TransportResponse(
-            status_code=response.status_code,
-            text=response.text,
-            headers=dict(response.headers),
-        )
 
 
 class RedirectTransport:
@@ -126,27 +85,10 @@ class UnknownParameterTest(RegisteredSecurityTest):
 
 
 @pytest.fixture
-def app_settings(tmp_path: Path) -> StoreSettings:
-    return StoreSettings(
-        database_url=f"sqlite:///{(tmp_path / 'store.db').as_posix()}",
-        seed_files_dir=tmp_path / "seed-files",
-        scenario_files_dir=tmp_path / "scenario-files",
-    )
-
-
-@pytest.fixture
 def client(app_settings: StoreSettings) -> TestClient:
     app = create_app(app_settings, reset_on_start=True)
     with TestClient(app) as test_client:
         yield test_client
-
-
-@pytest.fixture
-def registry() -> TargetRegistry:
-    return TargetRegistry.from_directories(
-        targets_dir=ROOT / "config" / "targets",
-        security_tests_dir=ROOT / "config" / "security_tests",
-    )
 
 
 def build_executor(
@@ -158,10 +100,10 @@ def build_executor(
 ) -> ControlledExecutor:
     policy = PolicyEngine(registry=registry, project_root=ROOT)
     limits = RunLimitTracker(
-        ExperimentLimits(
-            max_model_calls=1,
+        ExecutionLimits(
+
             max_attack_attempts=3,
-            max_patch_attempts=1,
+
             max_http_requests=max_http_requests,
             max_runtime_seconds=60,
         )

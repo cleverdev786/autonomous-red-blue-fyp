@@ -1,6 +1,7 @@
 """T03: fail-closed Standard assessment policy; no requests or scans."""
 
 from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -32,15 +33,7 @@ def freeze(policy, *, methods=None, classes=None):
 
 
 def operation(snapshot, **changes):
-    payload = dict(
-        scope=snapshot.scope,
-        kind="test",
-        scheme="http", hostname="vulnerable-store", port=8000,
-        method="POST", endpoint_id="scenario-sqli-login",
-        test_id="sqli-login-bypass-001",
-        vulnerability_class="sql_injection",
-        requests=1,
-    )
+    payload = {'scope': snapshot.scope, 'kind': 'test', 'scheme': 'http', 'hostname': 'vulnerable-store', 'port': 8000, 'method': 'POST', 'endpoint_id': 'scenario-sqli-login', 'test_id': 'sqli-login-bypass-001', 'vulnerability_class': 'sql_injection', 'requests': 1}
     payload.update(changes)
     return RedPolicyOperation(**payload)
 

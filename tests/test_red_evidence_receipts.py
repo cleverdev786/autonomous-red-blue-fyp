@@ -9,7 +9,7 @@ from schemas.red_team_state import FindingDTO
 from services.red_evidence_receipts import RedEvidenceRecorder
 from services.red_evidence_store import EvidenceDenied
 from services.zap_adapter import ZapTargetedObservation
-from tests.test_red_real_execution import build_execution_env
+from tests.red_support import build_execution_env
 
 
 def test_controlled_receipt_hashes_raw_result_without_persisting_response(tmp_path):

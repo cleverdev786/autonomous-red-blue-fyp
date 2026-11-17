@@ -14,7 +14,7 @@ from schemas.red_team import TestExecutionResult as ExecutionResult
 from schemas.red_team_state import FindingState
 from services.red_evidence_receipts import RedEvidenceRecorder
 from services.target_registry import TargetRegistry
-from tests.test_red_real_execution import build_execution_env
+from tests.red_support import build_execution_env
 
 ROOT = Path(__file__).resolve().parents[1]
 
