@@ -1,0 +1,1065 @@
+# Blue Team implementation checklist
+
+Task status is recorded below. No implementation permission implied. Use [plan.md](plan.md) for commands, approvals and checkpoint rules; [requirements.md](requirements.md) maps every accepted decision. Paths are proposed and must be reconciled with actual checkout. Each task is a bounded focused slice (target S/M, roughly 1–5 source files; split if larger). Tests first for behavior; include denial/edge case, record commands/results/skips. Explicit authorization for each task and separately for live tests, installs, destructive operations and Git development commits. Do not start next task automatically. At every checkpoint, verify completed slices and review before proceeding.
+
+
+## Phase 0 — Qualification
+
+### B00 — Owner signoff and repository preflight
+- [x] **Complete**
+
+**Depends on:** None. **Reference:** README.md; requirements.md.
+
+**Work:** Read actual repo instructions and branch, compare package scope; resolve contradictory Blue deferral and case-sensitive names with owner.
+
+**Acceptance:** Working branch and dirty state documented; owner authorizes next task explicitly; existing Red plans/evidence preserved.
+
+**Verification:** Read-only git status, rev-parse, inspect instructions; no source changes. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Planning only.
+
+**Evidence:** `feat/blue-team` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f` matches the planning reference commit. Pre-existing changes were uppercase `AGENTS.md` modified, lowercase `agents.md` deleted, and `.codex/`, the handoff, Blue planning package, and deferred backlog untracked. Owner confirmed uppercase authority, intentional lowercase removal, supersession of historical Blue deferral, preservation of Red behavior/plans/evidence, and authorization of B01. Lowercase deletion staged as directed; Red plans match HEAD.
+
+### B01 — Baseline and seam audit
+- [x] **Complete**
+
+**Depends on:** B00. **Reference:** research.md; code-structure.md.
+
+**Work:** Recheck registry, Red admission/queue/handoff/deletion, logs, verification and frontend; establish baseline before edits.
+
+**Acceptance:** Actual seams and blockers documented; offline and frontend baseline results recorded if authorized; no historical pass claims.
+
+**Verification:** Existing offline suite and frontend test/build per plan, report skips; read-only if execution not authorized. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Qualification notes.
+
+**Checkout findings:**
+
+- `dashboard/api/console.py` loads the registry and wires the Red runtime and operator routes. `services/target_registry.py` validates cross references; Red policy binds authorization to the target fingerprint. Preserve the existing serialized registry contract.
+- `dashboard/api/red_operator.py` authenticates commands before dispatch. `services/red_command_service.py` enforces assessment mode and delegates admission to the supervisor. `services/red_assessment_queue.py` validates Red work types, resource classes, and active jobs, and claims jobs by lease. Cross-team admission is outside this Red queue contract.
+- `services/red_evidence_store.py` finalizes the verified finding set, creates append-only pending handoffs for confirmed findings, and exposes them through `list_pending_handoffs`. `services/red_assessment_store.py` hides terminal idle assessments using history tombstones and retains their evidence. The current deletion gate checks Red activity; integrated Blue references need a separate admission/deletion check before integration.
+- `dummy_apps/vulnerable_store/app/structured_logging.py` supplies sanitized structured events; the target registry declares the JSONL source. Event availability and passive monitoring coverage require B06 qualification.
+- `infrastructure/executor/run_verification_test.py` uses a fixed registry and `verification/functional.py` uses a fixed internal target address. The existing Compose setup uses fixed container names, and the target image copies verification assets. Candidate isolation and trusted verifier compatibility remain B04/B05 gates.
+- `dashboard/frontend/src/routes.ts` and `App.tsx` provide the existing Overview and Red shell. Route, UI, and API checks provide the frontend regression baseline.
+
+**Evidence:** `feat/blue-team` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`. Frontend `npm --prefix dashboard/frontend test` passed all ten scripts; `npm --prefix dashboard/frontend run build` and the planned `.venv/bin/ruff check` passed. Forty focused Python tests passed across target registry, Red queue, Red evidence store, and static Docker isolation configuration. Red plans match HEAD. Historical SHA-256 values in the deleted lowercase instructions differ from the current tracked Red plans; current files were preserved under owner direction.
+
+**Offline baseline:** The sandbox denied a write on a local Unix socket pair with `EPERM`. A standalone AnyIO blocking portal reproduced the `TestClient` stall in the sandbox and passed outside it. The approved run outside the sandbox used the plan's `.venv/bin/python -B -m pytest` command with cache and plugin autoload disabled and all three live Red opt-ins unset. Result: **504 passed, 3 skipped in 107.99s**, exit 0. The skips were the opt-in Docker lab tests (T34, T35, and live receipt). No application or fixture changes were needed.
+
+### B02 — Qualify dependency and provisioning choices
+- [x] **Complete**
+
+**Depends on:** B01. **Reference:** research.md.
+
+**Work:** Select pinned local tools and dependency inputs, OS/architecture and resource inventory.
+
+**Acceptance:** Record exact versions/licenses/lock provenance and offline behavior; provisioning approval separate; optional tools justified or omitted.
+
+**Verification:** Official docs and local version/lock checks when authorized; no automatic install. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Qualification notes, proposed lock changes only after authorization.
+
+**Host on 2026-12-02.** Linux Mint 22.3, x86-64, glibc 2.39, 4 logical CPUs, 7,815 MiB total RAM and 31 GiB available on the workspace filesystem. Docker daemon and CLI 29.7.2, Compose 5.4.0, Python 3.12.3, pip 24.0 in the temporary venv, Node 22.22.0, npm 10.9.4, Git 2.43.0 and Ruff 0.16.9. The existing project venv passed `pip check` and had none of the three proposed Python tools installed.
+
+**Provisioning decision.** Use a dedicated CPython 3.12 Linux AMD64 wheelhouse and separately cache the digest-pinned CRS image. Stage both with explicit approval before sessions. This run used an owner-approved temporary venv and the local Docker cache. Omit Bandit from the initial dependency set pending evidence of incremental coverage in B03.
+
+- Semgrep CE 1.187.0, LGPL-2.1-or-later, using the PyPI `manylinux_2_34_x86_64` wheel and the OSS engine. Its local-only smoke test used a local rule, metrics off and the version check disabled. [PyPI release](https://pypi.org/project/semgrep/1.187.0/) · [Semgrep CLI](https://docs.semgrep.dev/cli-reference)
+- LibCST 1.9.0, MIT with bundled notices covering PSF and Apache-2.0 material, using the PyPI `cp312-cp312-manylinux_2_28_x86_64` wheel. [PyPI release](https://pypi.org/project/libcst/1.9.0/) · [Versioned license](https://github.com/Instagram/LibCST/blob/v1.9.0/LICENSE)
+- OWASP CRS 4.31.0 with ModSecurity 3.0.17, nginx connector 1.0.4 and nginx 1.30.8 Alpine. The image packaging, CRS and ModSecurity use Apache-2.0. Pin the published Linux AMD64 manifest for `4.31.0-nginx-alpine-202611300311` as `owasp/modsecurity-crs@sha256:108ce7127569c9680bb1b581a705f5d001a6db3922c6be9310bf9f9e502a2775`. [Image tags](https://hub.docker.com/r/owasp/modsecurity-crs/tags) · [Image license](https://github.com/coreruleset/modsecurity-crs-docker/blob/main/LICENSE) · [CRS license](https://github.com/coreruleset/coreruleset/blob/main/LICENSE) · [ModSecurity license](https://github.com/owasp-modsecurity/ModSecurity/blob/v3.0.17/LICENSE)
+- The existing CPython 3.13 Linux AMD64 target lock at `5d9c5d4` is `requirements/isolated-py313-linux-amd64.lock` with SHA-256 `3d84eb8eaa26e493ac8ef8394a064145f54d6d40cfd54e85dbdcea0764c30028`. The existing Dockerfile pins its base image but fetches wheels during build. B04 covers the target-only build and offline target artifact verification.
+
+**Offline verification.** All 69 wheel SHA-256 values matched the non-yanked files listed in the official PyPI release metadata. A fresh venv installed from the wheelhouse using `--no-index --only-binary=:all: --require-hashes` in a loopback-only Linux network namespace. `pip check` passed, and pip rejected a deliberately incorrect hash. Semgrep returned one match for the benign marker and none for the control. LibCST round-tripped the sample unchanged. Syscall traces showed no IPv4 or IPv6 connection or send attempts during the install and both smoke runs. The pinned CRS image ran non-root with capabilities dropped under `--network none --pull never`, loaded 864 local and zero remote rules in `DetectionOnly`, and returned HTTP 200 with the expected body through a benign loopback proxy request. These runs establish provisioning and startup behavior. B03, B04 and B06 cover source qualification, target isolation and monitoring coverage.
+
+**Dependency audit and remaining gate.** OSV reported eight advisories across `mcp==1.29.0`, `opentelemetry-api==1.37.0` and `wcmatch==8.5.2`. Semgrep 1.187.0 requires `mcp==1.29.0`, `opentelemetry-api~=1.37.0` and `wcmatch~=8.3`, which exclude the published fixes. Keep this lock scoped to controlled, offline qualification fixtures with trusted local rules. Before using Semgrep on untrusted source in Blue sessions, B07 needs a compatible patched release or an owner-approved mitigation backed by evidence. [MCP advisory](https://osv.dev/vulnerability/GHSA-5h93-6whr-6q8j) · [OpenTelemetry advisory](https://osv.dev/vulnerability/GHSA-mf5v-w3w3-f6cg) · [wcmatch advisory](https://osv.dev/vulnerability/GHSA-53pm-wgxf-c6qf)
+
+**Regression evidence.** `tests/test_isolated_build_inputs.py` and `tests/test_docker_isolation_config.py` passed all 28 tests. The tracked Red plans matched HEAD.
+
+<details>
+<summary>Verified B02 wheel lock for CPython 3.12 on Linux AMD64</summary>
+
+SHA-256 of the 69 lock lines with LF endings and a final newline is `fdf97e57924f6948276eacc48b546f383c0579310ca2562721bf77d9d96e87e2`.
+
+```text
+annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
+anyio==4.16.0 --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
+attrs==26.1.0 --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309
+boltons==21.0.0 --hash=sha256:b9bb7b58b2b420bbe11a6025fdef6d3e5edc9f76a42fb467afe7ca212ef9948b
+bracex==3.2.4 --hash=sha256:82e9e738b63fca213c33211d30b0b1ca330896a1091736e78da2c1bcda93ab30
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+charset-normalizer==3.5.3 --hash=sha256:e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6
+click==8.4.2 --hash=sha256:e6f9f66136c816745b9d65817da91d61d957fb16e02e4dcd0552553c5a197b76
+click-option-group==0.5.10 --hash=sha256:667f9dafdbe15f69c7e877e14c94175ab2e16b6a1ab4b7ffac51513ed624a8dc
+colorama==0.4.6 --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
+cryptography==51.0.0 --hash=sha256:f757462a434cacd8ce84f669b6ff375bf4dcf15588bbba66fa8fd0ddb8b6483d
+exceptiongroup==1.2.2 --hash=sha256:3111b9d131c238bec2f8f516e123e14ba243563fb135d3fe885990585aa7795b
+face==26.0.1 --hash=sha256:ab0a83c37c9789dce658a67a9a80eafaa113c9ec37c5a9d950ff5480542a062d
+glom==25.12.0 --hash=sha256:b9f21e77f71a6576a43864e85066b8cc3f0f778d0d50961563f8981377a6dcb1
+googleapis-common-protos==1.76.0 --hash=sha256:59e13344a9f3651aa201a03e2bee815a3bf43a4baf1f9ff8a9b62a840ce25fac
+h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+httpcore==1.0.9 --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55
+httpx==0.29.0 --hash=sha256:6734dcf742ced6e8018e45d3f9f7728975b6b3e1085a24f3e2c056069d858bd1
+httpx-sse==0.4.3 --hash=sha256:0ac1c9fe3c0afad2e0ebb25a934a59f4c7823b60792691f779fad2c5568830fc
+idna==3.20 --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
+importlib-metadata==8.7.1 --hash=sha256:5a1f80bf1daa489495071efbb095d75a634cf28a8bc299581244063b53176151
+jsonschema==4.25.1 --hash=sha256:3fba0169e345c7175110351d456342c364814cfcf3b964ba4587f22915230a63
+jsonschema-specifications==2025.9.1 --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe
+libcst==1.9.0 --hash=sha256:8d731abe1307720ea1a52d447555e8443a6d130e0e520243c0634a58f6edbc9d
+markdown-it-py==4.3.0 --hash=sha256:7aa1511a46c39138de78d9eba92ce47e63124d8003fc98b3a351909e04239efa
+mcp==1.29.0 --hash=sha256:f5a075bb611f23d6f4d080c6a1699fa62772eebc562ba9e66b306ddde1c755f7
+mdurl==0.1.2 --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8
+opentelemetry-api==1.37.0 --hash=sha256:accf2024d3e89faec14302213bc39550ec0f4095d1cf5ca688e1bfb1c8612f47
+opentelemetry-exporter-otlp-proto-common==1.37.0 --hash=sha256:53038428449c559b0c564b8d718df3314da387109c4d36bd1b94c9a641b0292e
+opentelemetry-exporter-otlp-proto-http==1.37.0 --hash=sha256:54c42b39945a6cc9d9a2a33decb876eabb9547e0dcb49df090122773447f1aef
+opentelemetry-instrumentation==0.58b0 --hash=sha256:50f97ac03100676c9f7fc28197f8240c7290ca1baa12da8bfbb9a1de4f34cc45
+opentelemetry-instrumentation-requests==0.58b0 --hash=sha256:672a0be0bb5b52bea0c11820b35e27edcf4cd22d34abe4afc59a92a80519f8a8
+opentelemetry-instrumentation-threading==0.58b0 --hash=sha256:eacc072881006aceb5b9b6831bcdce718c67ef6f31ac0b32bd6a23a94d979b4a
+opentelemetry-proto==1.37.0 --hash=sha256:8ed8c066ae8828bbf0c39229979bdf583a126981142378a9cbe9d6fd5701c6e2
+opentelemetry-sdk==1.37.0 --hash=sha256:8f3c3c22063e52475c5dbced7209495c2c16723d016d39287dfc215d1771257c
+opentelemetry-semantic-conventions==0.58b0 --hash=sha256:5564905ab1458b96684db1340232729fce3b5375a06e140e8904c78e4f815b28
+opentelemetry-util-http==0.58b0 --hash=sha256:6c6b86762ed43025fbd593dc5f700ba0aa3e09711aedc36fd48a13b23d8cb1e7
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+peewee==3.19.0 --hash=sha256:de220b94766e6008c466e00ce4ba5299b9a832117d9eb36d45d0062f3cfd7417
+protobuf==6.33.6 --hash=sha256:e9db7e292e0ab79dd108d7f1a94fe31601ce1ee3f7b79e0692043423020b0593
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pydantic==2.14.4 --hash=sha256:653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc
+pydantic-core==2.50.5 --hash=sha256:470bbc2495367f60d3ca849a8039e4c164701d10637e7743f4427d92651bdb6d
+pydantic-settings==2.16.3 --hash=sha256:d1db16a2d34006323a1b42c0640898da58adfbad7ec30baaa9e2b18aafc08999
+pygments==2.21.0 --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9
+pyjwt==2.15.1 --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193
+python-dotenv==1.2.4 --hash=sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc
+python-multipart==0.0.34 --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91
+pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0
+referencing==0.37.0 --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231
+requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+rich==15.0.0 --hash=sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb
+rpds-py==2026.9.1 --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
+ruamel-yaml==0.19.1 --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93
+ruamel-yaml-clib==0.2.15 --hash=sha256:11e5499db1ccbc7f4b41f0565e4f799d863ea720e01d3e99fa0b7b5fcd7802c9
+semantic-version==2.10.0 --hash=sha256:de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177
+semgrep==1.187.0 --hash=sha256:ad160ed527bd153b96616814366a6d17f451d37babf75df6705327aede0cc8bd
+sse-starlette==3.7.1 --hash=sha256:c1bb3af0508c6c24cd4ab6257047654bbec01456a424bed36b36e8020cd7a37f
+starlette==1.10.0 --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4
+structlog==26.1.0 --hash=sha256:e081a26d6c373e6d201eca24eede26d8ffab07f88f477822e679183428d3d91e
+tomli==2.4.1 --hash=sha256:136443dbd7e1dee43c68ac2694fde36b2849865fa258d39bf822c10e8068eac5
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+typing-inspection==0.4.5 --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
+urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3
+uvicorn==0.55.0 --hash=sha256:bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d
+wcmatch==8.5.2 --hash=sha256:17d3ad3758f9d0b5b4dedc770b65420d4dac62e680229c287bf24c9db856a478
+wrapt==1.17.3 --hash=sha256:042ec3bb8f319c147b1301f2393bc19dba6e176b7da446853406d041c36c7828
+zipp==4.1.2 --hash=sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d
+```
+
+</details>
+
+**Semgrep recheck.** PyPI still lists 1.187.0 with the same constraints. OSV lists fixes starting at MCP 1.30.0, OpenTelemetry API 1.45.2 for both advisories, and wcmatch 11.2. None satisfies the current Semgrep requirements. The B02 temporary environment passed `pip check` again and supplied B03. [PyPI metadata](https://pypi.org/pypi/semgrep/1.187.0/json)
+
+> Checkpoint after B02: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B03 — Qualify source localization and transformation
+- [x] **Complete**
+
+**Depends on:** B02. **Reference:** research.md; remediation-policy.md.
+
+**Work:** Use bounded offline source fixtures without answer-bearing manifests; compare Semgrep/AST/LibCST and conditional Bandit.
+
+**Acceptance:** Supported patterns independently localized; deterministic structural edits preserve unrelated code; benign/unsupported negative cases and incremental tool coverage recorded.
+
+**Verification:** Offline fixture tests, diff and repeated output comparisons; no live target. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Qualification fixtures/notes.
+
+**Evidence.** [B03 qualification harness](qualification/b03.py) generated 12 Python-only fixtures in a temporary directory and scanned only that directory. Two variations per family covered SQLite value binding, HTML text encoding for known tags and confined reads under a controlled root. The runner keeps the expected outcomes outside Semgrep's scan directory. The temporary B02 venv supplied Semgrep CE 1.187.0 and LibCST 1.9.0 inside a loopback-only network namespace.
+
+- Semgrep located all six eligible lines. It also flagged three unsupported forms and one already-encoded HTML control. The AST applicability check independently located all six eligible lines and rejected all six controls. Dynamic SQL, script context and unknown path root type require review.
+- LibCST produced exactly the six expected edits, preserving unrelated code and comments byte-for-byte. The edited calls passed ordinary SQLite input with an apostrophe, escaped HTML text, permitted file reads and rejection of a file outside the controlled root. The path fixture assumes a controlled root without concurrent filesystem mutation. Two fresh offline runs produced identical source digests and diffs. Report SHA-256 `3d9cc1dab335f81e190e64a36f0bf076ca1d9604a8b52b7288c9a591d0f650b4`.
+- Bandit remains omitted. Semgrep found every eligible case in this bounded corpus and the AST check resolved edit eligibility. Bandit was not benchmarked. Operational Semgrep use remains gated by B07.
+- Ruff lint and format checks passed. All 28 focused build-input and isolation configuration tests passed. The tracked Red plans match HEAD.
+
+To reproduce from the repository root with the B02 environment available:
+
+```sh
+unshare --user --map-root-user --net /tmp/mars-b02.ZpcQDuTW/venv/bin/python -B tasks/blue-team/qualification/b03.py
+```
+
+### B04 — Qualify isolated target repo and candidate build
+- [x] **Complete**
+
+**Depends on:** B02. **Reference:** security-design.md; remediation-policy.md.
+
+**Work:** Prove target-only snapshot/build and managed Git store; establish authorized write/resource/retention bounds.
+
+**Acceptance:** No main repo/oracle/host credentials in candidate; separate resources and network, quotas and expected identity verified; exact provisional limits confirmed or refined.
+
+**Verification:** Static Compose/build checks first; only separately authorized disposable lab isolation tests; verify git namespace and unchanged original. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Candidate build/Compose proposal, qualification notes.
+
+**Qualification scope.** The live test used a benign Python fixture and the existing target dependency lock. Static review of MARS at `5d9c5d4` found that the existing Dockerfile includes MARS internals and verification assets. The application also imports `schemas.logging`, which depends on `schemas.common`. Any target-only import needs to account for those shared modules without including the rest of the control plane. The follow-up below qualifies the actual import and startup.
+
+**Verified on Docker Engine 29.7.2, Compose 5.4.0 and cgroup v2.**
+
+- **Offline build.** Provisioned the pinned Python 3.13 Linux AMD64 base and all 30 wheels once. SHA-256 checks matched the tracked lock. An uncached build used `--network none` and a read-only BuildKit mount to install with `--no-index --only-binary=:all: --require-hashes`. `pip check` passed. The fixture image contained the selected source and probe, and its image revision label matched the Git candidate. [Docker build network settings](https://docs.docker.com/reference/dockerfile/#run---network)
+- **Git.** The independent bare fixture repo had separate baseline and candidate branches. The stale expected-old ref update failed and preserved both refs. All stored files survived transfer to and readback from a dedicated Docker volume. The candidate had no Git volume mount. Fixture baseline `104f12e11ea4864155123618f169b1c430b13e91`, candidate `ef1bc916c2d9cc1adacfa33fed87688931cd4e62`, candidate source SHA-256 `1ea533494908e4abd221d74565b84b849c9b0ad6506140ef468570b64ca8c09c`. [Git expected-old ref updates](https://git-scm.com/docs/git-update-ref)
+- **Runtime.** The daemon reported separate internal Compose bridges with isolated IPv4 gateways, IPv6 disabled and no published ports, host binds or host namespaces. The non-root process ran as UID/GID 10001, with zero effective capabilities, no-new-privileges, seccomp and a read-only root. The probe checked that Git metadata, fixture oracle paths and credential locations were absent or inaccessible. It also checked that candidate access to a synthetic peer on a separate project, a host canary and the reserved TEST-NET address failed. Eight intentionally weakened static configurations were rejected. [Docker isolated gateway mode](https://docs.docker.com/engine/network/port-publishing/#gateway-modes)
+- **Limits.** The live cgroup limits were 0.5 CPU, 256 MiB memory and 64 PIDs. A write beyond the 8 MiB runtime tmpfs hit `ENOSPC`. The 16 MiB temporary mount and two 1 MiB log files were verified as configuration. Keep the planned 3 application files plus 2 generated tests, 150 inserts and 150 deletes, and 32 KiB diff as provisional patch ceilings. The six one-file edits from B03 fit those limits. Actual target build and runtime capacity, persistent Git and evidence storage quotas, log rotation and retention enforcement were covered in the follow-up.
+- **Regressions.** The existing isolated Compose file rendered successfully. All 28 focused build-input and static isolation tests passed, as did Ruff lint and format checks. The tracked Red plans, target files and Compose inputs matched HEAD. The MARS refs and both Red Compose project inventories matched before and after.
+
+[Qualification harness](qualification/b04.py). Its arguments are the tracked CPython 3.13 lock and a directory containing its exact 30 binary wheels. To reconstruct inputs, pull `python:3.13-slim@sha256:8fb4cfa1a2616d7b8e0c2175cc6ad68f5729c34ea8488c0b360d2934b7be9024` for `linux/amd64` and use pip in that image with `download --only-binary=:all: --require-hashes -r requirements.lock` against PyPI. Run offline verification from the checkout with the provisioned wheels:
+
+```sh
+python3 -u -B tasks/blue-team/qualification/b04.py \
+    requirements/isolated-py313-linux-amd64.lock /tmp/mars-b04.QZMl3jix/wheels
+```
+
+**Run record.** Fixture image ID `sha256:334681e32ff6f61ea86dadedcde3a7a23ec130923cd98a7b7e32eeb34e83372d`. The successful run log had SHA-256 `154997a42baa6290c0fb715f610edf568786cd80534b11d3c722160b38c45e65`. The fixture containers, networks, Git volume and image tag were removed. The pinned base and wheel cache are staged for reuse.
+
+**Actual target follow-up.** Imported 15 Git blobs from `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f` and checked each hash again inside the runtime. The shared application dependencies are `schemas/logging.py` and `schemas/common.py`, with `schemas/__init__.py` preserving the package boundary. The allowlist omits MARS Git metadata, services, environment files, scenario manifests, target baseline oracle and protected verification assets. Manifest SHA-256 `de9b4ebc8148e5eaf1d83cadc29a29db737dc7df6a2160144e647a265f4d8a5b`. [Target qualification harness](qualification/b04_target.py)
+
+- Reused the cached Python digest and the exact 30 wheels. An uncached, network-disabled build installed the lock and compiled the actual target-only source in 32.7 seconds. The image contains the dependency environment. The source was bound read-only for the one-shot probe.
+- The actual app initialized and seeded its isolated runtime in 1.721 seconds. It returned 128 successful health and document-list responses with up to eight concurrent in-process clients in 0.899 seconds. Under 0.5 CPU, 256 MiB memory, 64 PIDs and an 8 MiB runtime tmpfs, it peaked at 61,595,648 bytes (58.74 MiB), 9 PIDs and 45,056 runtime bytes, with zero OOM events. These defaults fit the measured startup and read workload. The container ran as UID/GID 10001 with loopback as its only interface and no service listener.
+
+**Persistent storage and retention follow-up.** Tested separate named Docker volumes available only to the trusted helper. The native Git namespace and ref checks above remain the basis for the store. The bounded publication format stores a verified Git bundle with a 4 MiB file limit and an 8 MiB peak file-content budget for the previous and staged bundles. Overflow rejected before replacement, left no staging file and preserved the previous bytes. A fresh helper reread the bundle, restored the candidate ref and passed `git fsck --full`. The limits apply to this controlled publication path. [Storage qualification harness](qualification/b04_storage.py)
+
+- SQLite enforced a 16 MiB database cap and a 16 MiB per-file ceiling for its rollback journal. An oversize write failed with `SQLITE_FULL`, rolled back and left the previous records intact. The deterministic retention test removed inactive raw evidence older than seven days and retained evidence exactly at the cutoff, active evidence and protected accepted provenance. A new container verified the retained rows and database integrity. These qualify the storage controls for later gateway integration.
+- Docker's two-file, 1 MiB-per-file rotation retained the newest 1,351 of 4,096 generated records in order. [Docker json-file driver](https://docs.docker.com/engine/logging/drivers/json-file/)
+
+Reproduce from the repository root with the existing wheel cache or one staged from the tracked lock:
+
+```sh
+python3 -u -B tasks/blue-team/qualification/b04_target.py /tmp/mars-b04.QZMl3jix/wheels
+python3 -u -B tasks/blue-team/qualification/b04_storage.py
+```
+
+**Follow-up evidence.** Target report SHA-256 `cbd749d4f78886dc05630182455e20dad891e593c924dd1706ffded9fd68c05e`. Storage report SHA-256 `f8a07b9f626c7afdd98a435adb6467f3c8b83a98a1799247ccc0d00948355706`. Eight normal baseline regressions passed with database, seed and scenario paths redirected to a temporary directory. Ruff lint and formatting and `git diff --check` passed. The recorded Red Docker inventories and MARS Git refs matched the pre-run snapshots, and the disposable resources were removed.
+
+The first local baseline regression reset the checkout's default ignored `data/vulnerable_store.db` and regenerated its seed and scenario paths during import. Tracked source and seed contents matched HEAD afterward. The running Red container uses a separate named runtime volume. No pre-run database snapshot was available to verify or restore the earlier checkout-local state. The redirected rerun left the checkout-local fixture files untouched. [B04 qualification incident and preserved evidence](qualification/b04-incident.md)
+
+B07 still carries the Semgrep dependency gate.
+
+### B05 — Qualify trusted verifier reuse
+- [ ] **Complete**
+
+**Depends on:** B03,B04. **Reference:** remediation-policy.md; research.md.
+
+**Work:** Check registered replay, legitimate checks and candidate-specific binding; distinguish baseline expectations from fixed behavior.
+
+**Acceptance:** Baseline defect independently reproduced; qualified candidate secure response and eight normal checks demonstrated; generated test outcome not oracle authority.
+
+**Verification:** Offline fake runner first; separately approved isolated live verification; record failures/skips. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Verification adapter proposal, qualification notes.
+
+**Fixture guard.** All Python qualification and regression entry points ran through the isolated command wrapper. It redirects database, seed, scenario, home, temporary and XDG paths before imports and clears the live pytest opt-ins. The Docker worker also checked all fixture paths before importing the app, with a fresh runtime tmpfs. The checkout-local database, seed and scenario content fingerprints matched before and after B05. Red Docker inventories and MARS refs matched, and the tracked Red and verifier files matched HEAD. [Isolated command wrapper](qualification/run_isolated.py)
+
+**Offline result.** The unchanged functional checks passed on eight ordinary response fixtures. A timeout, a connection error and a forged pass response each failed. A timeout or connection error yielded one failed check and seven `not_run` checks. Separate fake-runner controls rejected each mismatch in container ID, image ID and source digest.
+
+**Approved disposable Docker result.** The trusted host process loaded the pinned functional verifier and result schemas. The B04 offline build and 15-file import fed the original Store in a network-disabled container with a read-only source mount. The worker had only the fixed normal requests and no oracle files. The host checked the daemon-reported container and image IDs and source label before and after collection. All eight unchanged normal checks passed on the returned responses. A separate generated phase wrote a fake pass and a runtime marker in its own container. Its verdict was excluded, and the trusted run started with an empty runtime mount. This verifies separation in the qualification harness. [B05 qualification harness](qualification/b05.py)
+
+**Root cause and approved resolution.** Commit `cf45fc2` added the Milestone 14 decision module, pipeline and package re-export. The Red simplification in `5d9c5d4` removed the decision module, pipeline and their tests but retained the re-export. Current tracked code had no consumer of `decide_verification` beyond the initializer. The Red reset runner invokes `python -m verification.functional`; its command-level test stubs the verifier subprocess and therefore missed the import failure. An isolated import reproduced `ModuleNotFoundError` before the fix and passed after the owner-approved removal of the stale re-export. No retired decision code was restored.
+
+**Protected import and bound normal transport.** With owner approval, `run_functional_checks` accepts an optional keyword-only HTTP transport. The existing Red command, default URL, timeout, redirect behavior, check inputs and result schema were preserved. The qualification harness checks the approved verifier hashes and revision-pinned schema bytes before normal package import. It no longer patches the module or loads the functional file by path. Its normal-check adapter checks the daemon-reported container, image and source identity before collecting and again before accepting observations. It accepts responses only from a successful worker exit and feeds the oracle the fixed request sequence. Offline tests blocked stale identity before collecting and discarded valid-looking responses after a late identity change.
+
+**Follow-up verification.** The default command entry point emitted the expected JSON and returned exit codes 0 and 2 under success and failure fixtures with its default client settings. The approved network-disabled Docker run repeated the eight fixed checks through the new transport against the pinned baseline. All eight passed, and the separate generated phase could neither mount oracle files nor carry its fake verdict and writes into the trusted run. Red Docker inventory, checkout-local fixture fingerprints and MARS refs matched the earlier records. The disposable image tag and containers were removed. Ruff and `git diff --check` passed.
+
+| Follow-up report | SHA-256 |
+| --- | --- |
+| Import failure before correction | `2895bc249a2359d98e107fa639dcf624909190e7fb77b3c8d4ca9e93f8a9a240` |
+| Offline bound transport | `18900e34c5c205f1d6374bab8ecec805ad1e3ff662c22da2dc2d0a464762ba42` |
+| Default command regression | `f94e9181915051ede645d5a5cb6de0b1bf5006bbb782b63899137b3d789c9a28` |
+| Bound Docker run | `6a26e18077debf48c1315764004fed19d8570a87f702d9ced327c097c161a402` |
+
+**Owner disposition.** The owner accepted the completed B05 engineering work. B05 stays open pending independent owner verification of the real baseline defect and secure behavior of the patched candidate. The actual Store run covered ordinary baseline behavior. Candidate binding denials used synthetic identities, with positive binding to the baseline runtime. B06 depends on B02 and B04 and exercises passive telemetry only, so proceeding with it leaves B05 acceptance intact. B07 still carries the Semgrep gate.
+
+**Reproduction and evidence.** Three targeted result-schema regressions passed with six deselected. Ruff lint and formatting checks and `git diff --check` passed. The offline report SHA-256 is `28090e97fad8896761cdc08d6dee5a742f7c735fcec6c675ba1467743c27661a` and the Docker report SHA-256 is `ffb3bd4d3caee36617cc609760e06ba04f885e8bcf42d55b71acac7f9d4c1ea3`.
+
+```sh
+python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B tasks/blue-team/qualification/b05.py
+# With approved disposable Docker access and the B04 wheel cache:
+python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B tasks/blue-team/qualification/b05.py /tmp/mars-b04.QZMl3jix/wheels
+```
+
+> Checkpoint after B05: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B06 — Qualify passive monitoring visibility
+- [x] **Complete**
+
+**Depends on:** B02,B04. **Reference:** research.md; architecture.md.
+
+**Work:** Check actual app/server log source and ModSecurity/CRS detection-only path, coverage and response equivalence.
+
+**Acceptance:** Trace registered traffic to observation with measured coverage; no unintended blocking or Red behavior change; gaps and approval-dependent fallback documented.
+
+**Verification:** Authorized local fixtures and separately approved lab comparison; no external destinations. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Monitoring integration proposal, qualification notes.
+
+**Dependency decision.** B06 consumes the qualified CRS image and isolated target runtime from B02 and B04. Passive observations describe what the telemetry sources saw. The B05 security verdicts remain independent owner acceptance criteria and are not inputs to this qualification.
+
+**Approved disposable comparison.** The harness reused the B04 source allowlist, wheel cache and fixture-path isolation. The app gateway admitted only eight fixed ordinary request shapes matching the target registry. Both containers shared a loopback-only namespace with no published ports. Five paired rounds sent 40 requests directly and 40 through cached CRS 4.31.0 with ModSecurity in `DetectionOnly`. The application emitted 80/80 request records correlated by fixture run and request IDs. CRS emitted 40/40 audit records for proxied requests and saw 0/40 direct requests. All 40 pairs returned identical status, content type and response body. No CRS transaction was interrupted, and the fixture password was absent from both log streams. [Qualification harness](qualification/b06.py) · [CRS container audit configuration](https://github.com/coreruleset/modsecurity-crs-docker)
+
+| Fixture path | Requests | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Direct | 40 | 6.548 ms | 45.340 ms |
+| CRS proxy | 40 | 9.420 ms | 48.589 ms |
+
+Timing is from the disposable loopback benchmark. The comparison used ordinary requests and did not establish detection coverage for offensive traffic. Correlation headers were assigned by the fixture driver. In normal use, those IDs are correlation hints that require trusted launch/source provenance.
+
+**Source availability and Q99 fallback.** The target registry lists `data/logs/vulnerable-store.jsonl`. That file was absent from the checkout. The actual Store emitter prints structured JSON to stdout, and the running Red Store uses Docker's `json-file` driver with only its runtime volume mounted. The existing Red path has no CRS hop. Prefer the supported structured stdout source through a trusted, bounded collector when integration is authorized. Report the declared file as unavailable and CRS coverage as absent for bypassed traffic. No Red route was changed. Obtain owner approval before a Red routing change or a reduction in monitoring scope. Retained proxy observations need field allowlisting and redaction before persistence because request headers can carry sensitive data.
+
+**Source failure fixtures.** A disposable JSONL fixture covered a missing source, an unreadable source represented by a directory, malformed JSON, a partial record across reads, inode replacement and same-inode truncation. Rotation and truncation trigger explicit coverage transitions and do not imply zero loss. This is a qualification probe. The collector implementation remains in the monitoring work.
+
+**Verification and evidence.** Ruff lint and format checks and `git diff --check` passed. The recorded Red inventories, MARS refs and checkout-local fixture fingerprints matched. No B06 containers or image tags remained. The cursor report SHA-256 is `65727131db919efc61fd7649a4a9f2239ca7410b4f205170d987eab4a26c43bf` and the comparison report SHA-256 is `0f364a69c08f75746bf5e9363d3f8fabe037f2ac90494153cb8f8e7b5f27dca5`.
+
+```sh
+python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B tasks/blue-team/qualification/b06.py
+# With approved disposable Docker access and the existing B04 wheel cache:
+python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B tasks/blue-team/qualification/b06.py /tmp/mars-b04.QZMl3jix/wheels
+```
+
+### B07 — Freeze qualification checkpoint
+- [ ] **Complete**
+
+**Depends on:** B01,B03,B04,B05,B06. **Reference:** research.md; plan.md.
+
+**Work:** Consolidate evidence, select minimal tool stack and exact limits/rubric/retention, record unresolved blockers.
+
+**Acceptance:** Owner reviews measured choices and any scope-changing fallback; mandatory feasibility gates passed or explicitly revised; no implementation prematurely.
+
+**Verification:** Cross-check actual receipts/results and qualification report, owner signoff. Also run relevant focused checks and `git diff --check` for edits.
+
+**Qualification report:** [qualification-results.md](qualification-results.md).
+
+**Review delivered.** The [B07 qualification review](qualification-results.md) reconciles B00–B06, records measured limits and provisional policy, and specifies persistent provisioning outside temporary fixture paths. The owner approved bounded AST plus LibCST on 2026-12-03. Semgrep is excluded from the initial Blue runtime. The two-wheel [tooling lock](qualification/tools-cp312-linux-amd64.lock) passed offline hash-checked dependency resolution in dry-run mode. Bandit remains omitted.
+
+**Gate remains open.** B05 still requires independent owner verification of the baseline defect and secure behavior of the exact patched candidate, with candidate functional and generated-test acceptance still unverified. The patched Blue target and verifier locks, persistent tooling venv, three wheelhouses and four Docker archives passed approved offline qualification. The Python audit returned no matches for the 20 unique selected pins. The role locks and [provisioning evidence](qualification-results.md#provisioned-bundle-and-evidence) are separate from Red's historical lock. Phase 1 is blocked at B10. No Phase 1 work began.
+
+**Commit verification (2026-12-03).** The isolated wrapper ran the B05 harness without Docker arguments and the nine offline Red verification tests. The eight mocked normal responses passed, timeout and transport errors failed closed, and the harness rejected forged results and mismatched or changed runtime identities. Ruff passed on both shared verifier files. Checkout-local database, seed and scenario file hashes matched before and after. B05 and B07 remain open.
+
+**Monitoring decision.** Structured Docker stdout is the primary proposed application source. CRS supplements visibility on the approved traffic path, with Q99 coverage disclosures. Existing Red routing is preserved.
+
+> Checkpoint after B07: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 1 — Foundation
+
+### B10 — Blue session and authorization slice
+- [ ] **Complete**
+
+**Depends on:** B07. **Reference:** architecture.md; security-design.md.
+
+**Work:** Implement typed session/scope state and command admission, with persisted session creation under existing auth.
+
+**Acceptance:** Explicit authorized session created; invalid scope/expired/revoked/unauthenticated request denied; Red-only behavior preserved.
+
+**Verification:** Focused session and policy tests via app factory where possible; offline regression. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** schemas/blue*, orchestrator/blue_policy.py, services/blue/sessions.py.
+
+**Evidence:** pending.
+
+### B11 — Durable typed job admission
+- [ ] **Complete**
+
+**Depends on:** B10. **Reference:** architecture.md; security-design.md.
+
+**Work:** Implement Blue-owned queue/lease/budget admission with unique operation identities.
+
+**Acceptance:** Jobs survive restart; duplicate admission idempotent; over-budget or cancelled work denied; one heavy slot.
+
+**Verification:** Focused queue, lease, quota, duplicate and denial tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/queue.py, schemas/blue_team_state.py.
+
+**Evidence:** pending.
+
+### B12 — Authenticated Blue read/command interface and minimal route
+- [ ] **Complete**
+
+**Depends on:** B10,B11. **Reference:** architecture.md; app-flow.md.
+
+**Work:** Add minimal Blue API/read model, shell route and session setup/status through real persisted state.
+
+**Acceptance:** Explicit setup authorizes valid session; navigation GET never starts work; read model refresh/revision and scope errors correct.
+
+**Verification:** App factory auth/origin/read tests; frontend route and API checks/build. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** dashboard/api/blue_operator.py, console.py, frontend routes/App/blue minimal.
+
+**Evidence:** pending.
+
+> Checkpoint after B12: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B13 — Confirmed handoff import and evidence retention
+- [ ] **Complete**
+
+**Depends on:** B12. **Reference:** architecture.md; security-design.md.
+
+**Work:** Import data-only eligible Red findings and protect minimal provenance copy; establish evidence manifest.
+
+**Acceptance:** Duplicate import idempotent per session; unconfirmed/invalid/ineligible refs rejected; historical Red unchanged; bounded sanitized retained evidence.
+
+**Verification:** Fixture handoff/evidence hash and missing-original tests; Red evidence regressions. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/investigations.py, evidence.py.
+
+**Evidence:** pending.
+
+> Checkpoint after B13: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 2 — First vertical slice
+
+### B14 — Immutable snapshot and isolated workspace
+- [ ] **Complete**
+
+**Depends on:** B13. **Reference:** architecture.md; security-design.md.
+
+**Work:** Implement snapshot manifest/import and target-only workspace creation through qualified gateway.
+
+**Acceptance:** Origin tree/runtime bound or blocked pending fresh confirmation; no mutable main source mount; reset/copy preserves original.
+
+**Verification:** Source mismatch, unsafe path, dirty source, identity tests; authorized isolation proof. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/source_snapshot.py, infrastructure/blue/candidate_executor.py.
+
+**Evidence:** pending.
+
+### B15 — Independent root-cause analysis
+- [ ] **Complete**
+
+**Depends on:** B14. **Reference:** architecture.md; remediation-policy.md.
+
+**Work:** Implement qualified scanner adapter and localization for first family, grouped findings, ambiguity handling.
+
+**Acceptance:** Correct relevant file/function/root cause from operational evidence and source; no manifest access; ambiguous/unsupported unresolved.
+
+**Verification:** Positive, benign, ambiguous, alternate location and ground-truth exclusion tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/code_analysis.py, infrastructure/blue/analysis_adapter.py.
+
+**Evidence:** pending.
+
+### B16 — Candidate scope validator and branch workspace
+- [ ] **Complete**
+
+**Depends on:** B14. **Reference:** remediation-policy.md; security-design.md.
+
+**Work:** Create dedicated candidate branch in target-only Git store and validate full tree delta.
+
+**Acceptance:** Unique branch from authorized baseline, restricted changes only; reject untracked/protected/link/oversize changes; no main refs altered.
+
+**Verification:** Temporary isolated repo and adversarial scope tests; check baseline/main tree unchanged. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/candidate_repository.py, orchestrator/blue_policy.py.
+
+**Evidence:** pending.
+
+> Checkpoint after B16: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B17 — First qualified remediation strategy
+- [ ] **Complete**
+
+**Depends on:** B15,B16. **Reference:** remediation-policy.md.
+
+**Work:** Implement reusable structural transformation for qualified first class (prefer SQLi if qualification supports it).
+
+**Acceptance:** Applicable pattern generates minimal deterministic source edit; unsupported/ambiguous refused; no hardcoded source filename or unrelated edits.
+
+**Verification:** Positive/negative pattern tests and repeatable diff tests; inspect generated candidate. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/patch_generation.py, strategy tests.
+
+**Evidence:** pending.
+
+### B18 — Evidence-derived generated security test
+- [ ] **Complete**
+
+**Depends on:** B17. **Reference:** remediation-policy.md; security-design.md.
+
+**Work:** Generate bounded test from qualified template and independent expected outcomes, in generated root.
+
+**Acceptance:** Test artifact bound to candidate; fails vulnerable baseline for intended reason, candidate success required; cannot modify oracle.
+
+**Verification:** Template and protected-file tests; live execution only under authorized isolated qualification. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/patch_generation.py, generated-test templates.
+
+**Evidence:** pending.
+
+### B19 — Independent verification report slice
+- [ ] **Complete**
+
+**Depends on:** B18. **Reference:** remediation-policy.md.
+
+**Work:** Implement trusted gate evaluation and replay/functional checks; persist report and show minimal UI outcome.
+
+**Acceptance:** G1–G12 exact report; false success, timeout, regressions and missing evidence ineligible; approved lab replay independently verifies first family.
+
+**Verification:** Focused fake runner and negative tests; separately authorized real baseline/candidate replay; UI report check. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/patch_verification.py, verification/blue_verification.py, candidate executor.
+
+**Evidence:** pending.
+
+> Checkpoint after B19: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B20 — Explainable risk policy
+- [ ] **Complete**
+
+**Depends on:** B19. **Reference:** remediation-policy.md.
+
+**Work:** Implement qualified max-risk matrix and reasons for verified report, using frozen thresholds.
+
+**Acceptance:** Highest factor wins; severity separate; missing mandatory gate prohibits acceptance; deterministic policy version persisted.
+
+**Verification:** Table-driven tests incl high single factor, invalid report and missing factor. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/remediation_policy.py, config/blue/policy.json.
+
+**Evidence:** pending.
+
+### B21 — Candidate-bound approval
+- [ ] **Complete**
+
+**Depends on:** B20. **Reference:** remediation-policy.md; security-design.md.
+
+**Work:** Implement exact report/snapshot/policy/actor-bound approval and automatic low-risk eligibility.
+
+**Acceptance:** Manual approval required, Autonomous auto only authorized low; high justification; stale/expired/mutated approval refused.
+
+**Verification:** Policy/API tests for all modes/risk levels, revocation, duplicate/stale submission. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/remediation_policy.py, approval schemas/API.
+
+**Evidence:** pending.
+
+### B22 — Review actions and rejection
+- [ ] **Complete**
+
+**Depends on:** B21. **Reference:** app-flow.md; ui-design.md.
+
+**Work:** Expose read-only candidate and report review, approve/reject/retry commands and reasons in first slice.
+
+**Acceptance:** Only eligible action available, server prevents bypass; reject reasons durable; retry subject to strategy/budget.
+
+**Verification:** Frontend/API tests with persisted state, failed gate denial, high-risk reason. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend blue PatchReview/VerificationReport, blue_operator.py.
+
+**Evidence:** pending.
+
+> Checkpoint after B22: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B23 — Controlled commit and first end-to-end checkpoint
+- [ ] **Complete**
+
+**Depends on:** B22,B16. **Reference:** remediation-policy.md; architecture.md.
+
+**Work:** Record authorized exact tree in candidate repo with durable intent and recovery reconciliation.
+
+**Acceptance:** Accepted exact commit recorded; no duplicate after retry; crash before/after ref update reconciles or blocks; original lab and MARS unchanged.
+
+**Verification:** Temporary Git integration and fault injection; separately approved real first-class workflow; focused/regression/UI checks. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/candidate_repository.py, queue/evidence integration.
+
+**Evidence:** pending.
+
+> Checkpoint after B23: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 3 — Remediation coverage
+
+### B24 — Second remediation family
+- [ ] **Complete**
+
+**Depends on:** B23. **Reference:** remediation-policy.md.
+
+**Work:** Add one remaining qualified family (normally reflected XSS), using same localization/generation/verification path.
+
+**Acceptance:** Context-aware applicable change and generated test; legitimate behavior preserved; unsupported contexts refused; verified commit path demonstrated.
+
+**Verification:** Offline variation/negative tests, authorized replay and functional evidence. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue strategy/analysis, tests.
+
+**Evidence:** pending.
+
+### B25 — Third remediation family
+- [ ] **Complete**
+
+**Depends on:** B24. **Reference:** remediation-policy.md.
+
+**Work:** Add final family (normally path traversal) with actual path semantics and containment.
+
+**Acceptance:** Correct authorized file behavior maintained, unsafe/ambiguous cases rejected; verified fix through same pipeline.
+
+**Verification:** Offline path and applicability tests, authorized replay and normal access checks. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue strategy/analysis, tests.
+
+**Evidence:** pending.
+
+### B26 — Bounded alternatives and unresolved cases
+- [ ] **Complete**
+
+**Depends on:** B25. **Reference:** remediation-policy.md; app-flow.md.
+
+**Work:** Complete attempt history, distinct-diff retry and unsupported/ambiguous reasons.
+
+**Acceptance:** Maximum three distinct attempts and stricter budgets, stop if no alternative; no duplicate/artificial changes or approval override.
+
+**Verification:** State/attempt-budget tests, failed/inconclusive/unsupported UI read model. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/investigations.py, blue_team_flow.py.
+
+**Evidence:** pending.
+
+> Checkpoint after B26: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 4 — Monitoring and triage
+
+### B30 — Authorized monitoring lifecycle
+- [ ] **Complete**
+
+**Depends on:** B12,B07. **Reference:** app-flow.md; architecture.md.
+
+**Work:** Start/stop scoped monitor with durable cursor and source status.
+
+**Acceptance:** Explicit scope and expiry, no always-on monitoring; stop/cancel preserves evidence.
+
+**Verification:** Lifecycle, expiry and restart cursor tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/monitoring.py, sessions.py.
+
+**Evidence:** pending.
+
+### B31 — Structured observation ingestion
+- [ ] **Complete**
+
+**Depends on:** B30. **Reference:** security-design.md.
+
+**Work:** Normalize app/server events with bounded parser and redaction, rotation/correlation handling.
+
+**Acceptance:** Source provenance, malformed/drop counts, no secrets, duplicates/rotation safely handled.
+
+**Verification:** Fixture log ingestion and sensitive-data/oversized/malformed tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/monitoring.py, monitoring_adapter.py.
+
+**Evidence:** pending.
+
+### B32 — Passive CRS source and degradation
+- [ ] **Complete**
+
+**Depends on:** B31,B06. **Reference:** research.md; security-design.md.
+
+**Work:** Integrate only qualified passive monitoring path; show actual coverage.
+
+**Acceptance:** Detection-only observations linked when supported; no Red behavior change; missing sources explicit, dependent actions blocked.
+
+**Verification:** Authorized passive lab acceptance if approved; offline parser/coverage tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** infrastructure/blue/monitoring_adapter.py, config.
+
+**Evidence:** pending.
+
+> Checkpoint after B32: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B33 — Triage, grouping and independent classification
+- [ ] **Complete**
+
+**Depends on:** B31. **Reference:** architecture.md; app-flow.md.
+
+**Work:** Classify event groups and retain confidence/severity/verification distinction; correlate after independent observation scoring.
+
+**Acceptance:** Duplicate observations retain counts without duplicate root causes; suspicious not confirmed; malformed/unmatched handled.
+
+**Verification:** Fixtures for benign/suspicious/duplicate/forged events, no label leakage. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** agents/blue/triage.py, investigations.py.
+
+**Evidence:** pending.
+
+### B34 — Eligible Red-to-Blue continuation
+- [ ] **Complete**
+
+**Depends on:** B13,B26,B33. **Reference:** app-flow.md.
+
+**Work:** Connect terminal eligible Red findings to shared investigations; gate remediation on Red completion and source binding.
+
+**Acceptance:** Completed-with-limitations preserved; active/cancelled/failed no automatic remediation; duplicate handoff idempotent.
+
+**Verification:** Integrated state tests using existing Red read seam; negative provenance cases. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** orchestrator/blue_team_flow.py, sessions.py.
+
+**Evidence:** pending.
+
+### B35 — Standalone confirmation and remediation path
+- [ ] **Complete**
+
+**Depends on:** B32,B33,B26. **Reference:** app-flow.md; security-design.md.
+
+**Work:** Use explicitly scoped registered confirmation through trusted executor for independent alerts.
+
+**Acceptance:** No authorization means unconfirmed; corroborated finding uses same remediation pipeline; no arbitrary test/URL.
+
+**Verification:** API/queue/confirmation denial tests; separately authorized standalone lab demo. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** orchestrator/blue_team_flow.py, triage/verification integration.
+
+**Evidence:** pending.
+
+> Checkpoint after B35: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 5 — Integrated orchestration
+
+### B40 — Central integrated workflow admission
+- [ ] **Complete**
+
+**Depends on:** B34,B35. **Reference:** architecture.md; app-flow.md.
+
+**Work:** Add top-level linking and admission across existing Red and Blue, including existing Red-only starts.
+
+**Acceptance:** Both scopes explicitly granted; monitor before Red when qualified; one heavy candidate; no Red baseline interference; Red-only route unchanged.
+
+**Verification:** App factory integration, concurrent admission and denial tests; stop for Red behavior approval if needed. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** orchestrator/central.py, dashboard/api/integrated_workflow.py, console.py.
+
+**Evidence:** pending.
+
+### B41 — Manual and Autonomous stage progression
+- [ ] **Complete**
+
+**Depends on:** B40,B21. **Reference:** app-flow.md.
+
+**Work:** Implement shared state transitions, manual stage actions, auto scheduling under grants.
+
+**Acceptance:** Both modes use same strategies/gates; manual pauses at meaningful steps; auto only eligible actions; no silent reauthorization.
+
+**Verification:** State-machine and command tests, mode equivalence and denial cases. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** orchestrator/blue_team_flow.py, sessions.py.
+
+**Evidence:** pending.
+
+### B42 — Recovery, cancellation and resource budgets
+- [ ] **Complete**
+
+**Depends on:** B41,B23. **Reference:** architecture.md; security-design.md.
+
+**Work:** Implement lease/recovery, cancel and release approval-wait resources; enforce session-wide qualified quotas.
+
+**Acceptance:** No blind retry, reconcile partial effects; revoked/cancelled jobs not resumed; quarantined dependent work stopped; approval waiting releases runtime.
+
+**Verification:** Fault injection at DB/Git/worker boundaries, timeout/quota tests; authorized restart when needed. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/queue.py, recovery.py if justified, central.py.
+
+**Evidence:** pending.
+
+> Checkpoint after B42: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B43 — Combined candidate assembly
+- [ ] **Complete**
+
+**Depends on:** B23,B25,B40. **Reference:** remediation-policy.md.
+
+**Work:** Assemble committed compatible member patches in separate branch under aggregate scope.
+
+**Acceptance:** Explicit member coverage, conflict stops without repair; no altered accepted refs; aggregate limits enforced.
+
+**Verification:** Temporary Git combined/conflict and subset tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** services/blue/candidate_repository.py, policy.
+
+**Evidence:** pending.
+
+### B44 — Combined verification and acceptance
+- [ ] **Complete**
+
+**Depends on:** B43,B19,B21. **Reference:** remediation-policy.md.
+
+**Work:** Re-run mandatory gates for combined exact tree, all covered registered tests, full legitimate behavior and separate approval.
+
+**Acceptance:** No inherited verification/approval; conflicts/partial coverage explicit; combined commit only if eligible.
+
+**Verification:** Offline and separately authorized combined lab tests; report member coverage. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** verification/blue_verification.py, workflow integration.
+
+**Evidence:** pending.
+
+> Checkpoint after B44: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B45 — Owned resource cleanup and reset
+- [ ] **Complete**
+
+**Depends on:** B42,B44. **Reference:** security-design.md.
+
+**Work:** Implement runtime reset, candidate discard and safe cleanup with separate persistent store.
+
+**Acceptance:** Ownership/strict child root verified, ambiguous cleanup refused; accepted branches/evidence survive reset.
+
+**Verification:** Fixture filesystem ownership tests; authorized disposable Docker reset/cleanup, verify unrelated resources. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** candidate_executor.py, evidence/repository.
+
+**Evidence:** pending.
+
+### B46 — Linked history deletion compatibility
+- [ ] **Complete**
+
+**Depends on:** B13,B42. **Reference:** architecture.md; app-flow.md.
+
+**Work:** Qualify active-dependency protection and retained evidence when original Red history deleted.
+
+**Acceptance:** No active dependency deletion, retained Blue provenance readable and original unavailable indicated; no cascade.
+
+**Verification:** Existing deletion regression tests and linked cases; owner approves any Red behavior change first. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Blue evidence/read seam and minimal approved deletion boundary.
+
+**Evidence:** pending.
+
+> Checkpoint after B46: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 6 — Product completion
+
+### B50 — Professional Blue workspace and setup
+- [ ] **Complete**
+
+**Depends on:** B40,B12. **Reference:** ui-design.md; app-flow.md.
+
+**Work:** Refine existing minimal UI, integrated Overview entry, Blue landing, setup/history and true status.
+
+**Acceptance:** Three navigation sections, real persisted summaries and actionable work; no Red redesign; no navigation side effects.
+
+**Verification:** Frontend route/API/state tests, screenshots light/dark, build. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend BlueDashboard/SessionSetup, OverviewPanel, shell routes.
+
+**Evidence:** pending.
+
+### B51 — Monitoring and investigation workspace
+- [ ] **Complete**
+
+**Depends on:** B50,B33,B41. **Reference:** ui-design.md.
+
+**Work:** Build linked monitoring/investigations, grouping filters, coverage, source detail, stage actions and activity.
+
+**Acceptance:** Separate event/alert/finding; meaningful status/reasons and deep links; Manual actions reflect server state.
+
+**Verification:** Browser and frontend state/filter/deep-link tests with persisted records. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend MonitoringView/InvestigationWorkspace/SessionWorkspace.
+
+**Evidence:** pending.
+
+### B52 — Technical candidate and evidence review
+- [ ] **Complete**
+
+**Depends on:** B51,B19. **Reference:** ui-design.md.
+
+**Work:** Refine read-only file list, diff, source refs, report and sanitized evidence inspector.
+
+**Acceptance:** Exact candidate identity visible; unified diff and optional wide split; failed/inconclusive gates explicit; malicious content safely rendered.
+
+**Verification:** Diff/evidence rendering and accessibility tests, real report views. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend PatchReview/VerificationReport, shared Blue components.
+
+**Evidence:** pending.
+
+> Checkpoint after B52: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B53 — Approval queue and high-risk review
+- [ ] **Complete**
+
+**Depends on:** B52,B21,B44. **Reference:** ui-design.md; remediation-policy.md.
+
+**Work:** Build filtered candidate-specific review queue and action feedback.
+
+**Acceptance:** No bulk bypass; high justification; stale commands and denied gates explained; accepted/committed distinct.
+
+**Verification:** Frontend/API integration and keyboard dialog tests, stale/rejected cases. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend ApprovalQueue/PatchReview.
+
+**Evidence:** pending.
+
+### B54 — Results and meaningful measurements UI
+- [ ] **Complete**
+
+**Depends on:** B53,B44. **Reference:** ui-design.md; evaluation.md.
+
+**Work:** Expose actual stage timings/counts, outcome funnel, combined coverage, resource status and session results.
+
+**Acceptance:** Real stored data only; missing metrics N/A; coverage/conflicts distinct; no overall invented security score.
+
+**Verification:** Fixture and persisted-result tests, zero-denominator and missing measurements. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** frontend result view, read model.
+
+**Evidence:** pending.
+
+### B55 — Responsive and accessibility polish
+- [ ] **Complete**
+
+**Depends on:** B50,B51,B52,B53,B54. **Reference:** ui-design.md.
+
+**Work:** Validate desktop-first adaptation, both themes, keyboard and complete states.
+
+**Acceptance:** Representative widths, no clipped controls or page overflow; keyboard/focus/axe checks; no security shortcut on mobile; Red regression.
+
+**Verification:** Frontend tests/build, actual browser screenshot/keyboard/axe report; manual contrast/zoom. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** Blue CSS/components only; shared changes require regression.
+
+**Evidence:** pending.
+
+> Checkpoint after B55: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 7 — Security and reliability
+
+### B60 — Security denial suite
+- [ ] **Complete**
+
+**Depends on:** B42,B45,B46. **Reference:** threat-model.md; security-design.md.
+
+**Work:** Test mandatory abuse cases and enforcement at highest relevant seams.
+
+**Acceptance:** All T01–T22 mapped to tested denial or documented residual risk; no unauthorized side effects/gate bypass.
+
+**Verification:** Offline adversarial fixtures and separately approved lab isolation/egress checks; report exact results. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** tests/blue security/negative tests.
+
+**Evidence:** pending.
+
+### B61 — Recovery and reliability fault suite
+- [ ] **Complete**
+
+**Depends on:** B42,B45. **Reference:** evaluation.md; architecture.md.
+
+**Work:** Exercise crash, duplicate, missing tools/logs, cancellation, budgets and recovery.
+
+**Acceptance:** Expected safe state and attributable evidence for each frozen failure; no hidden retry or loss.
+
+**Verification:** Deterministic fault injection, separately approved real restart tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** tests/blue reliability/integration.
+
+**Evidence:** pending.
+
+> Checkpoint after B61: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+### B62 — Full isolated workflow live acceptance
+- [ ] **Complete**
+
+**Depends on:** B60,B61,B44,B35. **Reference:** evaluation.md.
+
+**Work:** Run all three authorized registered categories and three journeys in qualified lab.
+
+**Acceptance:** Baseline/candidate identities, replay and functional evidence, actual committed fixes, combined result and reset verified; no external access.
+
+**Verification:** Explicit opt-in live tests with task-specific authorization; capture receipts and checks. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** tests/blue integration, acceptance report.
+
+**Evidence:** pending.
+
+### B63 — Application regression and UI acceptance
+- [ ] **Complete**
+
+**Depends on:** B55,B62. **Reference:** evaluation.md.
+
+**Work:** Run existing offline Red/frontend tests and full new product acceptance including real persisted states.
+
+**Acceptance:** All required tests pass or blocker recorded; separately approved Red live compatibility; UI both themes/mobile/a11y/deep links; no unapproved Red changes.
+
+**Verification:** Plan commands, browser acceptance, opt-in Red live flags only if authorized. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** test reports, no unrelated fixes.
+
+**Evidence:** pending.
+
+> Checkpoint after B63: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 8 — Evaluation
+
+### B70 — Freeze evaluation cases and protocol
+- [ ] **Complete**
+
+**Depends on:** B63. **Reference:** evaluation.md.
+
+**Work:** Prepare protected ground truth, benign/secure cases and independent bounded variations, freeze matching and metrics.
+
+**Acceptance:** Predeclared cases/outcomes and units; no ground-truth access from agents; repeatability configuration captured.
+
+**Verification:** Review manifests and separation; run approved pilot; freeze before final. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** experiments/blue protected manifests/protocol.
+
+**Evidence:** pending.
+
+### B71 — Measurements and reproducible exports
+- [ ] **Complete**
+
+**Depends on:** B70,B54. **Reference:** evaluation.md.
+
+**Work:** Implement lightweight metrics aggregation and sanitized CSV/JSON from actual records.
+
+**Acceptance:** Correct denominators/coverage and N/A; stable schema with run IDs and versions; no duplicate counts/secret exports.
+
+**Verification:** Hand-calculated fixtures, export repeatability and authorized read tests. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** experiments/blue harness or existing conventions, results API.
+
+**Evidence:** pending.
+
+### B72 — Matched experiments and fault reporting
+- [ ] **Complete**
+
+**Depends on:** B71,B61. **Reference:** evaluation.md.
+
+**Work:** Run frozen protocol after approval, target ten matched pairs subject to qualification; capture actual outcomes.
+
+**Acceptance:** All planned runs accounted for incl failures; separate fault suite and wait times; raw counts/limitations reproducible.
+
+**Verification:** Authorized pilot/final run receipts, independently recompute metrics from exports. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** experiment data and report (preserve prior results).
+
+**Evidence:** pending.
+
+> Checkpoint after B72: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+
+## Phase 9 — Final delivery
+
+### B73 — Final delivery and owner acceptance
+- [ ] **Complete**
+
+**Depends on:** B63,B72. **Reference:** evaluation.md; plan.md.
+
+**Work:** Audit requirement traceability and release gates, document actual implementation and limitations; keep deferred backlog separate.
+
+**Acceptance:** All mandatory acceptance evidence linked or blocker declared; owner reviews; no fabricated success or deployment claim.
+
+**Verification:** Full regression/acceptance summary, diff check, review package and unresolved findings. Also run relevant focused checks and `git diff --check` for edits.
+
+**Likely areas:** docs and acceptance report, todo updates only verified tasks.
+
+**Evidence:** pending.
+
+> Checkpoint after B73: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.

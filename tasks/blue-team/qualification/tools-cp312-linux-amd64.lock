@@ -1,0 +1,4 @@
+# B07 owner-approved static localization and transformation tooling
+# CPython 3.12 Linux AMD64, exact PyPI wheel hashes from B02
+libcst==1.9.0 --hash=sha256:8d731abe1307720ea1a52d447555e8443a6d130e0e520243c0634a58f6edbc9d
+pyyaml==6.0.4 --hash=sha256:93bfb2459195406a518e2f487a9bbf01df240175f31e06f5a252ac6734c7bbf0

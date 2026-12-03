@@ -47,12 +47,14 @@ def _require(condition: bool, message: str) -> None:
         raise RuntimeError(message)
 
 
-def run_functional_checks() -> tuple[bool, str, int, tuple[VerificationCheckResult, ...]]:
+def run_functional_checks(
+    *, transport: httpx.BaseTransport | None = None,
+) -> tuple[bool, str, int, tuple[VerificationCheckResult, ...]]:
     """Run the same checks as M14 and expose per-check outcomes without extra HTTP work."""
     started = time.monotonic()
     results: list[VerificationCheckResult] = []
 
-    with httpx.Client(base_url=BASE_URL, follow_redirects=False, timeout=5.0) as client:
+    with httpx.Client(base_url=BASE_URL, follow_redirects=False, timeout=5.0, transport=transport) as client:
         operations: tuple[tuple[str, Callable[[], None]], ...] = (
             ("health", lambda: _health(client)),
             ("normal_login", lambda: _normal_login(client)),
