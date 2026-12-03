@@ -1,6 +1,6 @@
 # MARS Blue Team — planning handoff
 
-**Status:** v1.0 planning baseline, 2026-12-02. 104 interview decisions confirmed. The B07 review records completed checks and blockers. Phase 1 needs owner authorization after the Phase 0 gate is satisfied. Scope: add Blue to existing MARS, not rewrite Red. Reference checkout: `audit/improve-code`, `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`, recovered bundle supplied by owner. Recheck actual working branch before work.
+**Status:** v1.0 planning baseline, 2026-12-02. 104 interview decisions confirmed. The B07 review records completed checks and blockers. Phase 0 remains open. The [owner-approved offline foundation exception](todo.md#offline-foundation-sequencing-exception) allows fixture-only B10–B13 work with separate authorization for each task. Scope: add Blue to existing MARS, not rewrite Red. Reference checkout: `audit/improve-code`, `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`, recovered bundle supplied by owner. Recheck actual working branch before work.
 
 ## Start here
 1. [requirements.md](requirements.md) — authority for Q1–Q104 and acceptance scope.

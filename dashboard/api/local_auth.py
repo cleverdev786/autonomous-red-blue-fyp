@@ -31,21 +31,24 @@ class LoginCommand(BaseModel):
 
 class LocalSessions:
     def __init__(self) -> None:
-        self.tokens: dict[str, float] = {}
+        self.tokens: dict[str, tuple[float, str]] = {}
 
     def create(self) -> str:
         token = secrets.token_urlsafe(32)
-        self.tokens[token] = time.monotonic() + SESSION_SECONDS
+        self.tokens[token] = (time.monotonic() + SESSION_SECONDS, username())
         return token
 
-    def valid(self, token: str | None) -> bool:
-        if not token:
-            return False
-        expires = self.tokens.get(token, 0)
+    def operator(self, token: str | None) -> str | None:
+        if token is None:
+            return None
+        record = self.tokens.get(token)
+        if record is None:
+            return None
+        expires, operator = record
         if expires <= time.monotonic():
             self.tokens.pop(token, None)
-            return False
-        return True
+            return None
+        return operator
 
     def remove(self, token: str | None) -> None:
         if token:
@@ -64,14 +67,16 @@ class RequireLocalSession:
             and path.startswith("/api/")
             and not path.startswith("/api/auth/")
             and path != "/api/health"
-            and not self.sessions.valid(Request(scope).cookies.get(COOKIE))
         ):
-            await JSONResponse(
-                {"error": {"code": "login_required", "message": "Login required."}},
-                status_code=401,
-                headers={"Cache-Control": "no-store"},
-            )(scope, receive, send)
-            return
+            operator = self.sessions.operator(Request(scope).cookies.get(COOKIE))
+            if operator is None:
+                await JSONResponse(
+                    {"error": {"code": "login_required", "message": "Login required."}},
+                    status_code=401,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+            scope.setdefault("state", {})["local_operator"] = operator
         await self.app(scope, receive, send)
 
 
@@ -85,7 +90,7 @@ def install_local_auth(app: FastAPI, *, allowed_origins: frozenset[str]) -> None
 
     @router.get("/session")
     async def session(request: Request) -> JSONResponse:
-        if not sessions.valid(request.cookies.get(COOKIE)):
+        if sessions.operator(request.cookies.get(COOKIE)) is None:
             return JSONResponse({"authenticated": False}, status_code=401)
         return JSONResponse({"authenticated": True, "username": username()})
 

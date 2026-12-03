@@ -1,0 +1,98 @@
+"""Authenticated B10 fixture commands."""
+
+import secrets
+import sqlite3
+from typing import TypeVar
+from uuid import UUID
+
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
+
+from schemas.blue_team import BlueFixtureCommand, CreateBlueFixtureSession
+from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
+
+Command = TypeVar("Command", bound=BaseModel)
+
+
+def response(content: dict, status: int = 200) -> JSONResponse:
+    return JSONResponse(content, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def error(status: int, code: str) -> JSONResponse:
+    return response({"error": {"code": code}}, status)
+
+
+def denied_response(denied: BlueFixtureDenied) -> JSONResponse:
+    status = {"request_conflict": 409, "session_not_found": 404}.get(denied.code, 403)
+    return error(status, denied.code)
+
+
+def register_blue_fixture_operator(
+    sessions: BlueFixtureSessions,
+    *,
+    allowed_origins: frozenset[str],
+) -> APIRouter:
+    router = APIRouter(prefix="/api/blue")
+    csrf_token = secrets.token_urlsafe(32)
+
+    @router.get("/operator/csrf")
+    async def csrf(request: Request) -> JSONResponse:
+        origin = request.headers.get("origin")
+        if origin is not None and origin not in allowed_origins:
+            return error(403, "invalid_origin")
+        return response({"csrf_token": csrf_token})
+
+    async def command_body(request: Request, model: type[Command]) -> Command | JSONResponse:
+        if request.headers.get("origin") not in allowed_origins:
+            return error(403, "invalid_origin")
+        submitted = request.headers.get("x-blue-csrf", "")
+        if not secrets.compare_digest(submitted.encode(), csrf_token.encode()):
+            return error(403, "invalid_csrf")
+        media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if media_type != "application/json":
+            return error(415, "invalid_content_type")
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 2048:
+                return error(413, "oversized_request")
+            body.extend(chunk)
+        try:
+            return model.model_validate_json(body)
+        except ValidationError:
+            return error(422, "invalid_request")
+
+    @router.post("/sessions")
+    async def create_session(request: Request) -> JSONResponse:
+        command = await command_body(request, CreateBlueFixtureSession)
+        if isinstance(command, JSONResponse):
+            return command
+        try:
+            session, created = await run_in_threadpool(
+                sessions.create,
+                request.state.local_operator,
+                command,
+            )
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(session.model_dump(mode="json"), 201 if created else 200)
+
+    @router.post("/sessions/{session_id}/commands")
+    async def submit_command(request: Request, session_id: UUID) -> JSONResponse:
+        command = await command_body(request, BlueFixtureCommand)
+        if isinstance(command, JSONResponse):
+            return command
+        try:
+            await run_in_threadpool(
+                sessions.submit, request.state.local_operator, session_id, command
+            )
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response({"action": command.action, "fixture_only": True})
+
+    return router

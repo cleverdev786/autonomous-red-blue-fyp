@@ -1,8 +1,8 @@
 # Implementation plan — MARS Blue Team
 
-**Status: proposed execution plan based on 104 confirmed product decisions; owner review required.** No implementation begun. Follow `todo.md` dependency order, one task at a time under explicit authorization. Preserve existing Red plan and checklist; do not modify their completion flags. Reference actual branch before editing. Plan is not a permission grant.
+**Status: execution plan based on 104 confirmed product decisions.** B10 and B11 are complete under the offline foundation exception. Follow `todo.md` dependency order, one task at a time under explicit authorization. Preserve existing Red plan and checklist; do not modify their completion flags. Reference actual branch before editing. Plan is not a permission grant.
 
-**Current gate.** The [B07 qualification review](qualification-results.md) records the approved initial tooling and measured limits. B05 remains open for independent owner evidence. The approved production dependency bundle is staged and qualified for the Linux AMD64 profile. B10 remains gated by B07.
+**Current gate.** The [B07 qualification review](qualification-results.md) records the approved initial tooling and measured limits. B05 and B07 remain open. The approved production dependency bundle is staged and qualified for the Linux AMD64 profile. On 2026-12-03 the owner approved an [offline foundation sequencing exception](todo.md#offline-foundation-sequencing-exception) limited to fixture-only B10–B13 work with separate authorization for each task. B14 and B30 require full B07 signoff.
 
 ## Strategy
 Deliver vertical slices through authenticated application seam, durable state, real role behavior and read model/UI, starting with one genuine remediation path. Select first family after qualification (provisional preference: SQL injection if driver pattern qualifies); no hardcoded file answer. Security and tests included from first slice, not bolted on later. Keep five logical roles, local deterministic tooling, one central coordinator, one heavy candidate runtime, independent target Git and trusted verification. Reuse existing interfaces where proven; do not generalize Red-specific queue or rewrite Red for convenience.
@@ -52,4 +52,4 @@ Use relevant focused paths from task/test names after creation; Windows equivale
 ## Signoff sequence
 1. Owner reviews package and authorizes B00 only. B00 confirms project instructions and working branch; no source modification unless separately requested.
 2. Qualify Phase 0 under individually authorized offline/live operations. Record measured evidence and exact versions, policies and limits in a dated qualification report (proposed `tasks/blue-team/qualification-results.md`). Update planning references with owner-visible rationale; if requirement changes, obtain explicit approval.
-3. Review checkpoint and authorize first coding task B10 only. Subsequent tasks follow approvals and dependencies. Final acceptance per evaluation.md.
+3. Authorize B10 separately after full B07 signoff or within the approved offline exception. Authorize subsequent tasks individually in dependency order. The exception grants no operational execution. Final acceptance follows evaluation.md and all mandatory gates in remediation-policy.md.

@@ -344,10 +344,21 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 ## Phase 1 — Foundation
 
-### B10 — Blue session and authorization slice
-- [ ] **Complete**
+#### Offline foundation sequencing exception
 
-**Depends on:** B07. **Reference:** architecture.md; security-design.md.
+**Owner approved 2026-12-03.** While B05 and B07 remain open, the owner may separately authorize offline work on B10–B13, one task at a time in the existing dependency order. This updates the sequencing in the B07 review. The owner separately authorized B10 on 2026-12-03.
+
+- **B10** uses isolated state and fixture targets for session and scope authorization. Fixture sessions grant no operational execution rights.
+- **B11** tests durable admission and leases with fixture jobs. Keep real workers unwired and workload-dependent limits provisional.
+- **B12** exercises the authenticated setup and status interface with persisted fixture state. Navigation stays read-only. The server denies operational commands, including direct API requests.
+- **B13** uses synthetic Red handoffs for data-only import and bounded retention tests. Live Red stores and records stay outside scope. Fixture results establish importer behavior only. Operational provenance and fresh baseline confirmation retain their own requirements.
+
+Use the [isolated command wrapper](qualification/run_isolated.py) for Python qualification and regressions. The exception grants no live operations, including monitoring, target execution, or candidate processing. B14 and B30 require full B07 signoff. B05 still requires independent G6–G9 evidence, and all [G1–G12 candidate acceptance gates](remediation-policy.md#mandatory-gates) remain mandatory.
+
+### B10 — Blue session and authorization slice
+- [x] **Complete under the offline foundation exception**
+
+**Depends on:** Full B07 signoff or the [offline foundation sequencing exception](#offline-foundation-sequencing-exception). Either path requires separate owner authorization for B10. **Reference:** architecture.md; security-design.md.
 
 **Work:** Implement typed session/scope state and command admission, with persisted session creation under existing auth.
 
@@ -357,10 +368,12 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 **Likely areas:** schemas/blue*, orchestrator/blue_policy.py, services/blue/sessions.py.
 
-**Evidence:** pending.
+**Evidence (2026-12-03).** The opt-in app factory uses existing local login, Origin and CSRF checks, and an isolated SQLite fixture store. Explicit confirmation binds an immutable scope to the authenticated operator and the fixed fixture target/snapshot. Concurrent create retries return one session. Scope checks and revocation are the only admitted commands. Tests rejected unauthenticated, cross-operator, invalid, expired, revoked and operational requests. Session and revocation state survived app recreation within the owned fixture directory, which is discarded on exit. The fixture grant lifetime is capped at one hour. The fixture app does not load Red routes, initialize its runtime, or open Red state.
+
+**Verification:** Through the isolated wrapper, 53 focused fixture, local-auth and Red read/reconnaissance tests passed. The full offline Python suite passed 516 tests and skipped three opt-in live lab tests. Ruff and `git diff --check` passed. This completes B10's authorized fixture slice.
 
 ### B11 — Durable typed job admission
-- [ ] **Complete**
+- [x] **Complete under the offline foundation exception**
 
 **Depends on:** B10. **Reference:** architecture.md; security-design.md.
 
@@ -372,7 +385,9 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 **Likely areas:** services/blue/queue.py, schemas/blue_team_state.py.
 
-**Evidence:** pending.
+**Evidence (2026-12-03).** The owner accepted B10 and separately authorized B11. Typed fixture jobs use the session, subject and input revision as their unique admission key. The fixture stage and first attempt are fixed. Admission and lease changes share the B10 scope transaction. A queued job and active lease survived two successive processes within the lifetime of the owned fixture directory. Tests covered concurrent duplicate admission and claims, cancellation, expiry, revocation, out-of-scope access and stale lease identities. The queue charges up to three distinct jobs per fixture session and enforces one heavy slot across the fixture store. Its 30-second synthetic lease is capped by scope expiry. Expired and cancelled jobs are never redelivered. These are fixture values. Workload limits remain provisional.
+
+**Verification:** The full offline Python run passed 524 tests and skipped three opt-in live lab tests. A separate focused run passed 36 Blue queue/session and Red auth/queue tests, including the process-restart check added after the full run started. Both runs used the isolated wrapper. Ruff and `git diff --check` passed. B11 adds no routes or operational workers. B12 awaits separate authorization.
 
 ### B12 — Authenticated Blue read/command interface and minimal route
 - [ ] **Complete**
@@ -414,7 +429,7 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 ### B14 — Immutable snapshot and isolated workspace
 - [ ] **Complete**
 
-**Depends on:** B13. **Reference:** architecture.md; security-design.md.
+**Depends on:** B13,B07. B07 requires full owner signoff. **Reference:** architecture.md; security-design.md.
 
 **Work:** Implement snapshot manifest/import and target-only workspace creation through qualified gateway.
 

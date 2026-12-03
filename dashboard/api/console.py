@@ -11,8 +11,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from dashboard.api.blue_operator import register_blue_fixture_operator
 from dashboard.api.local_auth import install_local_auth
 from dashboard.api.red_operator import register_red_operator
+from services.blue.sessions import BlueFixtureSessions
 from services.red_runtime import RedRuntime
 from services.target_registry import TargetRegistry
 
@@ -56,18 +58,22 @@ class ReactRouteFiles(StaticFiles):
 
 def create_console_app(
     *, red_state_db: str | Path | None = None, require_login: bool = True,
+    blue_fixture_sessions: BlueFixtureSessions | None = None,
 ) -> FastAPI:
+    if blue_fixture_sessions is not None and (red_state_db is not None or not require_login):
+        raise ValueError("The Blue fixture console requires login and excludes Red state.")
     project_root = Path(__file__).resolve().parents[2]
     red_db = Path(red_state_db) if red_state_db is not None else (
         Path.home() / ".local/state/mars/red_assessments.sqlite3"
     )
-    registry = TargetRegistry.from_directories(
+    registry = None if blue_fixture_sessions is not None else TargetRegistry.from_directories(
         targets_dir=project_root / "config/targets",
         security_tests_dir=project_root / "config/security_tests",
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        assert registry is not None
         runtime = RedRuntime(root=project_root, state_db=red_db, registry=registry)
         runtime.start()
         try:
@@ -76,12 +82,13 @@ def create_console_app(
             runtime.stop()
 
     app = FastAPI(title="MARS", docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=lifespan)
+                  lifespan=lifespan if blue_fixture_sessions is None else None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(ALLOWED_ORIGINS),
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type", "X-Red-CSRF"],
+        allow_headers=["Authorization", "Content-Type",
+                       "X-Red-CSRF" if blue_fixture_sessions is None else "X-Blue-CSRF"],
         allow_credentials=True,
     )
     if require_login:
@@ -91,9 +98,15 @@ def create_console_app(
     async def health() -> dict:
         return {"status": "ok"}
 
-    app.include_router(register_red_operator(
-        state_db=red_db, allowed_origins=ALLOWED_ORIGINS, registry=registry,
-    ))
+    if blue_fixture_sessions is not None:
+        app.include_router(register_blue_fixture_operator(
+            blue_fixture_sessions, allowed_origins=ALLOWED_ORIGINS,
+        ))
+    else:
+        assert registry is not None
+        app.include_router(register_red_operator(
+            state_db=red_db, allowed_origins=ALLOWED_ORIGINS, registry=registry,
+        ))
     if (REACT_DIST / "index.html").is_file():
         app.mount("/dashboard", ReactRouteFiles(directory=REACT_DIST, html=True))
     else:
