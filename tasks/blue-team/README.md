@@ -1,6 +1,6 @@
 # MARS Blue Team — planning handoff
 
-**Status:** v1.0 planning baseline, 2026-12-02. 104 interview decisions confirmed. The B07 review records completed checks and blockers. Phase 0 remains open. The [owner-approved offline foundation exception](todo.md#offline-foundation-sequencing-exception) allows fixture-only B10–B13 work with separate authorization for each task. Scope: add Blue to existing MARS, not rewrite Red. Reference checkout: `audit/improve-code`, `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`, recovered bundle supplied by owner. Recheck actual working branch before work.
+**Status:** [Phase 0 signed off](qualification-results.md#final-signoff) on 2026-12-03. B10–B13 are complete under the [offline foundation exception](todo.md#offline-foundation-sequencing-exception). B14 is next in checklist order and requires separate authorization. The 104 confirmed decisions remain the Blue Team baseline. The historical planning reference is `audit/improve-code` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`. Recheck the active checkout before work.
 
 ## Start here
 1. [requirements.md](requirements.md) — authority for Q1–Q104 and acceptance scope.
@@ -23,4 +23,4 @@ The owner's latest explicit instructions and selected decisions govern this pack
 ## Glossary (canonical domain words)
 Observation: individual runtime/security event. Alert: suspicious observation(s), not proof. Investigation: grouped evidence under examination. Confirmed finding: vulnerability supported by independent evidence. Root cause: source defect responsible for one or more findings. Source snapshot: immutable authorized source tree with provenance. Remediation strategy: qualified deterministic transformation. Attempt: bounded effort to create/verify one candidate. Candidate: exact proposed changes with immutable identity. Verification report: independently collected outcomes. Verified: all mandatory gates pass. Accepted: verified and authorized under risk policy. Committed: accepted changes recorded on dedicated Git branch. Deployed: running in active lab/production (out of scope). Unresolved: confirmed finding without accepted remediation. Integrated workflow: optional coordination record connecting Red assessment and Blue session. Authorization: bounded grant, never inferred from a finding or UI preference. Quarantined: affected work blocked because trust boundary is suspect.
 
-**Signoff required:** owner reviews package, authorizes one task at a time; start with B00. Do not start implementation from this README alone.
+**Authorization:** The owner authorizes work one task at a time in checklist order. See the [implementation checklist](todo.md) for prerequisites and evidence.

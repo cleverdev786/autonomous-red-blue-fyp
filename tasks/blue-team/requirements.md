@@ -36,7 +36,7 @@ The 104 selected answers below are normative, paraphrased from the accepted roun
 | Q26 | B | Bind historical evidence to immutable snapshot or perform freshly authorized baseline confirmation. | architecture.md; B14–B15 |
 | Q27 | B | Exclude answer-bearing ground truth from localization and generation, allow legitimate operational metadata. | security-design.md; B03,B04,B15 |
 | Q28 | B | Orchestrator-mediated bounded confirmation explicitly authorized; otherwise unconfirmed. | security-design.md; B33–B35 |
-| Q29 | B | Separate baseline and candidate test expectations; protect trusted oracles; generated test detects original defect and passes candidate. | remediation-policy.md; B05,B18–B19 |
+| Q29 | B | Separate baseline and candidate test expectations; protect trusted oracles; generated test detects original defect and passes candidate. | remediation-policy.md; B18–B19 |
 | Q30 | B | Qualify and reuse existing verification where compatible; minimal adapters only. | research.md; B05,B19 |
 | Q31 | B | Independently reviewable candidate per distinct root cause, link related findings with evidence. | architecture.md; B15,B26 |
 | Q32 | B | Five logical Blue roles, no per-agent microservices; isolate execution where justified. | architecture.md; B10,B15–B19,B30–B33 |

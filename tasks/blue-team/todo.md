@@ -236,20 +236,24 @@ python3 -u -B tasks/blue-team/qualification/b04_storage.py
 
 The first local baseline regression reset the checkout's default ignored `data/vulnerable_store.db` and regenerated its seed and scenario paths during import. Tracked source and seed contents matched HEAD afterward. The running Red container uses a separate named runtime volume. No pre-run database snapshot was available to verify or restore the earlier checkout-local state. The redirected rerun left the checkout-local fixture files untouched. [B04 qualification incident and preserved evidence](qualification/b04-incident.md)
 
-B07 still carries the Semgrep dependency gate.
+At the B04 checkpoint, the Semgrep dependency gate was still open. B07 subsequently resolved it by excluding Semgrep from the initial Blue runtime.
 
 ### B05 — Qualify trusted verifier reuse
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B03,B04. **Reference:** remediation-policy.md; research.md.
 
-**Work:** Check registered replay, legitimate checks and candidate-specific binding; distinguish baseline expectations from fixed behavior.
+**Work:** Qualify the protected verifier with one controlled benign fixture pair. Use two pinned fixture identities with a known behavior difference and an expectation established independently of both fixtures. Reuse the recorded ordinary baseline, failure, binding and separation controls.
 
-**Acceptance:** Baseline defect independently reproduced; qualified candidate secure response and eight normal checks demonstrated; generated test outcome not oracle authority.
+**Acceptance:** The protected verifier independently attributes both observations to their expected source, image and runtime identities. The same fixture regression fails on the first fixture for the intended reason and passes on the second. The trusted verifier and its data are isolated from fixture and generated-test writes, and generated output has no verdict authority. The result establishes feasibility only and satisfies no actual candidate gate.
 
-**Verification:** Offline fake runner first; separately approved isolated live verification; record failures/skips. Also run relevant focused checks and `git diff --check` for edits.
+**Verification:** Review the recorded offline and isolated controls first. Obtain separate approval for the isolated benign pair check. Record the fixture identities, independent expectation, observations and outcomes, including any failures or skips. Run `git diff --check` for edits.
 
 **Likely areas:** Verification adapter proposal, qualification notes.
+
+**Owner-approved sequencing (2026-12-03).** B18 and B19 retain independent G6–G9 evidence for the exact actual candidate, including all eight legitimate checks.
+
+**Feasibility evidence (2026-12-03).** The separately authorized benign fixture pair passed qualification. The protected document check rejected `Preview` for the expected reason and accepted `Welcome`, with distinct source and container identities. Docker isolation was checked and the container and image inventories matched before and after. The [qualification report](qualification-results.md#b05-benign-fixture-result) records the identities, isolation checks, outcomes and transcript digest. The following historical evidence and disposition predate the sequencing revision and retain their original scope.
 
 **Fixture guard.** All Python qualification and regression entry points ran through the isolated command wrapper. It redirects database, seed, scenario, home, temporary and XDG paths before imports and clears the live pytest opt-ins. The Docker worker also checked all fixture paths before importing the app, with a fresh runtime tmpfs. The checkout-local database, seed and scenario content fingerprints matched before and after B05. Red Docker inventories and MARS refs matched, and the tracked Red and verifier files matched HEAD. [Isolated command wrapper](qualification/run_isolated.py)
 
@@ -295,7 +299,7 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 **Likely areas:** Monitoring integration proposal, qualification notes.
 
-**Dependency decision.** B06 consumes the qualified CRS image and isolated target runtime from B02 and B04. Passive observations describe what the telemetry sources saw. The B05 security verdicts remain independent owner acceptance criteria and are not inputs to this qualification.
+**Dependency decision.** B06 consumes the qualified CRS image and isolated target runtime from B02 and B04. Passive observations describe what the telemetry sources saw. Actual candidate verdicts remain independent acceptance criteria at B18–B19.
 
 **Approved disposable comparison.** The harness reused the B04 source allowlist, wheel cache and fixture-path isolation. The app gateway admitted only eight fixed ordinary request shapes matching the target registry. Both containers shared a loopback-only namespace with no published ports. Five paired rounds sent 40 requests directly and 40 through cached CRS 4.31.0 with ModSecurity in `DetectionOnly`. The application emitted 80/80 request records correlated by fixture run and request IDs. CRS emitted 40/40 audit records for proxied requests and saw 0/40 direct requests. All 40 pairs returned identical status, content type and response body. No CRS transaction was interrupted, and the fixture password was absent from both log streams. [Qualification harness](qualification/b06.py) · [CRS container audit configuration](https://github.com/coreruleset/modsecurity-crs-docker)
 
@@ -319,13 +323,13 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 ```
 
 ### B07 — Freeze qualification checkpoint
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B01,B03,B04,B05,B06. **Reference:** research.md; plan.md.
 
 **Work:** Consolidate evidence, select minimal tool stack and exact limits/rubric/retention, record unresolved blockers.
 
-**Acceptance:** Owner reviews measured choices and any scope-changing fallback; mandatory feasibility gates passed or explicitly revised; no implementation prematurely.
+**Acceptance:** Owner reviews the measured choices, verified B05 benign feasibility evidence and any scope-changing fallback, then signs off B07. B07 signoff is a prerequisite for separately authorized B14 and B30. Actual candidate acceptance remains at B18–B19 and requires all G1–G12.
 
 **Verification:** Cross-check actual receipts/results and qualification report, owner signoff. Also run relevant focused checks and `git diff --check` for edits.
 
@@ -333,9 +337,9 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 **Review delivered.** The [B07 qualification review](qualification-results.md) reconciles B00–B06, records measured limits and provisional policy, and specifies persistent provisioning outside temporary fixture paths. The owner approved bounded AST plus LibCST on 2026-12-03. Semgrep is excluded from the initial Blue runtime. The two-wheel [tooling lock](qualification/tools-cp312-linux-amd64.lock) passed offline hash-checked dependency resolution in dry-run mode. Bandit remains omitted.
 
-**Gate remains open.** B05 still requires independent owner verification of the baseline defect and secure behavior of the exact patched candidate, with candidate functional and generated-test acceptance still unverified. The patched Blue target and verifier locks, persistent tooling venv, three wheelhouses and four Docker archives passed approved offline qualification. The Python audit returned no matches for the 20 unique selected pins. The role locks and [provisioning evidence](qualification-results.md#provisioned-bundle-and-evidence) are separate from Red's historical lock. Phase 1 is blocked at B10. No Phase 1 work began.
+**Final signoff (2026-12-03).** The owner accepted the benign B05 feasibility result and signed off B07. Phase 0 is complete. The [signoff record](qualification-results.md#final-signoff) records the reviewed evidence and remaining limitations. B10–B13 are complete under the offline foundation exception. B14 and B30 meet the B07 prerequisite and each requires separate task authorization. All G1–G12 remain mandatory for actual candidates.
 
-**Commit verification (2026-12-03).** The isolated wrapper ran the B05 harness without Docker arguments and the nine offline Red verification tests. The eight mocked normal responses passed, timeout and transport errors failed closed, and the harness rejected forged results and mismatched or changed runtime identities. Ruff passed on both shared verifier files. Checkout-local database, seed and scenario file hashes matched before and after. B05 and B07 remain open.
+**Historical commit verification (2026-12-03).** The isolated wrapper ran the B05 harness without Docker arguments and the nine offline Red verification tests. The eight mocked normal responses passed, timeout and transport errors failed closed, and the harness rejected forged results and mismatched or changed runtime identities. Ruff passed on both shared verifier files. Checkout-local database, seed and scenario file hashes matched before and after. B05 and B07 were open at this checkpoint.
 
 **Monitoring decision.** Structured Docker stdout is the primary proposed application source. CRS supplements visibility on the approved traffic path, with Q99 coverage disclosures. Existing Red routing is preserved.
 
@@ -346,14 +350,14 @@ python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -u -B 
 
 #### Offline foundation sequencing exception
 
-**Owner approved 2026-12-03.** While B05 and B07 remain open, the owner may separately authorize offline work on B10–B13, one task at a time in the existing dependency order. This updates the sequencing in the B07 review. The owner separately authorized B10 on 2026-12-03.
+**Owner approved 2026-12-03.** The owner separately authorized offline B10–B13 work in dependency order while B05 and B07 were open. All four fixture-only tasks are complete under this exception.
 
 - **B10** uses isolated state and fixture targets for session and scope authorization. Fixture sessions grant no operational execution rights.
 - **B11** tests durable admission and leases with fixture jobs. Keep real workers unwired and workload-dependent limits provisional.
 - **B12** exercises the authenticated setup and status interface with persisted fixture state. Navigation stays read-only. The server denies operational commands, including direct API requests.
 - **B13** uses synthetic Red handoffs for data-only import and bounded retention tests. Live Red stores and records stay outside scope. Fixture results establish importer behavior only. Operational provenance and fresh baseline confirmation retain their own requirements.
 
-Use the [isolated command wrapper](qualification/run_isolated.py) for Python qualification and regressions. The exception grants no live operations, including monitoring, target execution, or candidate processing. B14 and B30 require full B07 signoff. B05 still requires independent G6–G9 evidence, and all [G1–G12 candidate acceptance gates](remediation-policy.md#mandatory-gates) remain mandatory.
+Use the [isolated command wrapper](qualification/run_isolated.py) for Python qualification and regressions. The exception grants no live operations, including monitoring, target execution, or candidate processing. B18–B19 retain independent G6–G9 evidence for actual candidates, and all [G1–G12 candidate acceptance gates](remediation-policy.md#mandatory-gates) remain mandatory.
 
 ### B10 — Blue session and authorization slice
 - [x] **Complete under the offline foundation exception**
@@ -499,7 +503,7 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Work:** Generate bounded test from qualified template and independent expected outcomes, in generated root.
 
-**Acceptance:** Test artifact bound to candidate; fails vulnerable baseline for intended reason, candidate success required; cannot modify oracle.
+**Acceptance:** The test artifact is bound to the exact actual candidate. Under independent verification, it fails on the authorized baseline for the intended reason and passes on that candidate (G8). Generated execution cannot modify the protected verifier or its data and has no verdict authority.
 
 **Verification:** Template and protected-file tests; live execution only under authorized isolated qualification. Also run relevant focused checks and `git diff --check` for edits.
 
@@ -514,7 +518,7 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Work:** Implement trusted gate evaluation and replay/functional checks; persist report and show minimal UI outcome.
 
-**Acceptance:** G1–G12 exact report; false success, timeout, regressions and missing evidence ineligible; approved lab replay independently verifies first family.
+**Acceptance:** The first actual candidate for the first family requires a protected report showing all G1–G12 passed, including independent G6–G9 receipts and all eight legitimate checks on that exact candidate. False success, timeout, regressions and missing evidence leave the candidate ineligible. B05 fixture evidence cannot satisfy a candidate gate. Approval and commit remain gated on the actual candidate report and their existing authorization requirements.
 
 **Verification:** Focused fake runner and negative tests; separately authorized real baseline/candidate replay; UI report check. Also run relevant focused checks and `git diff --check` for edits.
 

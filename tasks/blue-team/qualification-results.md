@@ -1,5 +1,38 @@
 # B07 Phase 0 qualification review
 
+## Final signoff
+
+**Owner signed off B07 on 2026-12-03 at `a32b326`. Phase 0 is complete.** The owner accepted the revised B05 benign feasibility result and authorized B07 closure. The signoff reviewed the recorded B01 baseline, B03 bounded AST and LibCST qualification, B04 target isolation and storage controls, B05 benign fixture result, and B06 passive monitoring evidence. The B05 transcript and its observations matched the report. The published manifest, dependency audit, provision log, three role locks, 28 wheel files and four image archives matched their recorded digests. This was a review of existing evidence.
+
+**Readiness and limits.** The published Linux AMD64 profile and recorded Phase 0 controls are the starting point for separately authorized work. B10–B13 are complete under the offline foundation exception, so their results apply to fixture sessions, jobs, UI and handoffs. B14 and B30 meet their B07 prerequisite and retain separate task authorization and their own acceptance checks.
+
+- B05 establishes benign verifier feasibility. B18–B19 retain independent evidence on the exact actual candidate, including G6–G9 and all eight legitimate checks. All [G1–G12 candidate acceptance gates](remediation-policy.md#mandatory-gates) are mandatory for candidate acceptance, approval and commit.
+- The B03 corpus bounds the supported source forms. Semgrep stays outside the initial Blue runtime. Launcher integration, production enforcement and retention recovery are later work. Workload-dependent budgets and B20 risk thresholds remain provisional where indicated below.
+- B06 supports structured Docker stdout and shows CRS coverage for traffic through the qualified detection-only proxy. Report bypass and unavailable sources under Q99. Red routing has no new authorization.
+
+## Owner-approved sequencing revision
+
+**Approved 2026-12-03 at `a32b326`.** B05 qualifies protected verifier feasibility using one controlled benign fixture pair. The historical qualification results below retain their original scope. [B05 checklist](todo.md#b05--qualify-trusted-verifier-reuse)
+
+Independent acceptance of the first actual candidate remains at B18–B19. It requires all G1–G12, including independent G6–G9 evidence and eight legitimate checks on the exact candidate. Benign feasibility results satisfy no candidate gate. [Mandatory gates](remediation-policy.md#mandatory-gates)
+
+## B05 benign fixture result
+
+**Passed on 2026-12-03 following separate owner authorization.** Docker Engine 29.7.2 ran two disposable containers from the same pinned local Linux AMD64 image, `sha256:8fb4cfa1a2616d7b8e0c2175cc6ad68f5729c34ea8488c0b360d2934b7be9024`. Each container held one read-only benign text fixture. The trusted host checked the container, image and source binding before and after collection, required successful exit, and matched the observed bytes to the pinned source digest. The host loaded the pinned functional verifier and schema bytes and applied its existing `document_download` check, which independently requires `Welcome` in the body. That check received the real fixture observation. The fixture verdicts expected by the harness stayed outside the verifier. Other functional responses supplied by the harness were synthetic and are outside this result.
+
+| Fixture | Container ID | Source SHA-256 | Observation | Protected verdict |
+|---|---|---|---|---|
+| First | `dcfe1a8e382902ee293bccf1086a3ded245b73fc3220f9e7c01614e632e3f93c` | `fb9f8d54e090d4f063c33654a4af395a295136c174b5d0e97c30cd0de06f2764` | `Preview` | Failed for the expected reason, `RuntimeError: document download failed` |
+| Second | `0846e55c97abf7c3d24f6db32513319e87a3f806bc58a52910611ef940dd09b9` | `0e90e1aa36481e399939d32680dab2005c299f2bb9c3ba6b151ac0cc821fec7a` | `Welcome` | Passed, `fixed normal-behavior check passed` |
+
+The preliminary negative control used `Draft` for the second fixture and exited 1 as expected. The recorded run exited 0. Docker inspection confirmed network mode `none`, read-only root and sole fixture mount, UID/GID 10001, all capabilities dropped, no-new-privileges and configured CPU, memory and PID limits. The verifier and its data stayed on the host. Earlier B05 evidence covers generated-output separation. The before and after Docker container and image inventories matched. Stdout SHA-256 `4c20182cd57924bb1c6cd60e121082732fecf00fd24ef43bfd7ca8324f2e2ab3`.
+
+Verified with `python3 -B tasks/blue-team/qualification/run_isolated.py .venv/bin/python -B tasks/blue-team/qualification/b05_benign.py`. B05 is complete for benign feasibility. [Benign fixture harness](qualification/b05_benign.py)
+
+## Historical qualification review
+
+The remainder of this report preserves the original review and its status at the time. See [Final signoff](#final-signoff) for current readiness.
+
 **Reviewed 2026-12-03. Phase 0 remains open.** The checkout is `feat/blue-team` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`, with the previously recorded shared-verifier fixes in the worktree. B05 still requires independent owner evidence. The patched Blue dependency bundle was published and qualified separately. B10 requires B07, so Phase 1 is not authorized by this review.
 
 ## Evidence reviewed
