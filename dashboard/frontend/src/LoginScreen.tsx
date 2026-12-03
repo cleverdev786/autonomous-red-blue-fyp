@@ -4,20 +4,28 @@ import { MarsMark } from "./brand";
 import { ActionButton } from "./ui";
 import { Eye, EyeOff, Moon, Sun } from "lucide-react";
 
-type AuthState = "checking" | "signed-out" | "signed-in";
+type AuthState = "checking" | "signed-out" | { blueFixture: boolean };
+
+async function blueFixtureEnabled(response: Response): Promise<boolean> {
+  const profile = await response.json();
+  return profile?.blue_fixture === true;
+}
 
 export function AuthenticatedApp() {
   const [state, setState] = useState<AuthState>("checking");
   useEffect(() => {
     void fetch("/api/auth/session", { credentials: "include" })
-      .then(response => setState(response.ok ? "signed-in" : "signed-out"))
+      .then(async response => setState(response.ok
+        ? { blueFixture: await blueFixtureEnabled(response) } : "signed-out"))
       .catch(() => setState("signed-out"));
   }, []);
-  if (state === "signed-in") return <App />;
-  return <LoginScreen checking={state === "checking"} onSignedIn={() => setState("signed-in")} />;
+  if (typeof state === "object") return <App blueFixture={state.blueFixture} />;
+  return <LoginScreen checking={state === "checking"} onSignedIn={blueFixture => setState({ blueFixture })} />;
 }
 
-export function LoginScreen({ checking, onSignedIn }: { checking: boolean; onSignedIn: () => void }) {
+export function LoginScreen({ checking, onSignedIn }: {
+  checking: boolean; onSignedIn: (blueFixture: boolean) => void;
+}) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -46,9 +54,9 @@ export function LoginScreen({ checking, onSignedIn }: { checking: boolean; onSig
           method: "POST", credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ username, password }),
-        }).then(response => {
+        }).then(async response => {
           if (!response.ok) throw new Error();
-          onSignedIn();
+          onSignedIn(await blueFixtureEnabled(response));
         }).catch(() => setError("Invalid username or password."))
           .finally(() => setBusy(false));
       }}>

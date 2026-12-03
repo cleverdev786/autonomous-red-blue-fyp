@@ -387,10 +387,10 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Evidence (2026-12-03).** The owner accepted B10 and separately authorized B11. Typed fixture jobs use the session, subject and input revision as their unique admission key. The fixture stage and first attempt are fixed. Admission and lease changes share the B10 scope transaction. A queued job and active lease survived two successive processes within the lifetime of the owned fixture directory. Tests covered concurrent duplicate admission and claims, cancellation, expiry, revocation, out-of-scope access and stale lease identities. The queue charges up to three distinct jobs per fixture session and enforces one heavy slot across the fixture store. Its 30-second synthetic lease is capped by scope expiry. Expired and cancelled jobs are never redelivered. These are fixture values. Workload limits remain provisional.
 
-**Verification:** The full offline Python run passed 524 tests and skipped three opt-in live lab tests. A separate focused run passed 36 Blue queue/session and Red auth/queue tests, including the process-restart check added after the full run started. Both runs used the isolated wrapper. Ruff and `git diff --check` passed. B11 adds no routes or operational workers. B12 awaits separate authorization.
+**Verification:** The full offline Python run passed 524 tests and skipped three opt-in live lab tests. A separate focused run passed 36 Blue queue/session and Red auth/queue tests, including the process-restart check added after the full run started. Both runs used the isolated wrapper. Ruff and `git diff --check` passed. B11 adds no routes or operational workers.
 
 ### B12 — Authenticated Blue read/command interface and minimal route
-- [ ] **Complete**
+- [x] **Complete under the offline foundation exception**
 
 **Depends on:** B10,B11. **Reference:** architecture.md; app-flow.md.
 
@@ -402,12 +402,14 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** dashboard/api/blue_operator.py, console.py, frontend routes/App/blue minimal.
 
-**Evidence:** pending.
+**Evidence (2026-12-03).** The owner accepted B11 and separately authorized B12. The Blue fixture console exposes authenticated, operator-scoped session list and detail reads over the existing SQLite fixture store. Setup requires explicit confirmation. Navigation and refresh use GET without creating sessions or starting work. The read model reports authorization status and revision, including expiry and revocation. Revocation submitted by the UI carries the displayed revision, with stale submissions denied. The server continues to reject operational commands. The Blue navigation entry is limited to the fixture console.
+
+**Verification:** 37 focused tests and 527 full-suite tests passed through the isolated wrapper. Three opt-in live lab tests were skipped. All 11 frontend check suites and the TypeScript/Vite build passed. Headless Firefox verified login, setup, reload, revocation and Back navigation against the persisted fixture store, with no horizontal overflow at 320, 480, 768, 1024 or 1440 px. Ruff and the B12-scoped `git diff --check` passed. At B12 verification, the worktree-wide check reported pre-existing whitespace in the unrelated `AGENTS.md` edit.
 
 > Checkpoint after B12: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ### B13 — Confirmed handoff import and evidence retention
-- [ ] **Complete**
+- [x] **Complete under the offline foundation exception**
 
 **Depends on:** B12. **Reference:** architecture.md; security-design.md.
 
@@ -419,7 +421,9 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** services/blue/investigations.py, evidence.py.
 
-**Evidence:** pending.
+**Evidence (2026-12-03).** The owner accepted B12 and separately authorized B13. The fixture importer uses synthetic Red DTOs only. It checks terminal assessment and finding status, operator scope, and receipt/artifact identity and digest before retaining a data-only copy. Concurrent imports are idempotent within a Blue session. A verified retained copy remains readable with the original absent, and a changed source cannot replace it. The importer retains only a bounded receipt summary and provenance manifest. It omits original bodies, storage references and answer-bearing metadata. The fixture store allows 64 imports, with a 16 KiB source limit and a 4 KiB retained record limit. Stored digest checks detect corruption while the fixture database remains trusted. The fixture directory is discarded on exit. Production retention, operational provenance and fresh baseline confirmation retain their own gates.
+
+**Verification:** 54 focused Blue fixture and Red evidence tests passed through the isolated wrapper. The full offline suite passed 542 tests and skipped three opt-in live lab tests. Ruff and `git diff --check` passed. B13 adds no routes, workers or live Red store access.
 
 > Checkpoint after B13: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BASE_PATH, primaryRoutes, resolveRoute } from "./routes";
+import { BASE_PATH, blueRoute, primaryRoutes, resolveRoute } from "./routes";
+import { BlueWorkspace } from "./blue/BlueWorkspace";
 import { OverviewPanel } from "./overview/OverviewPanel";
 import { Notice } from "./ui";
 import { MarsMark } from "./brand";
@@ -7,7 +8,7 @@ import { Sidebar, SidebarLink } from "./components/ui/sidebar";
 import { RedDashboard } from "./red/RedDashboard";
 import { LogOut, Moon, Sun, ChevronLeft, ChevronRight, X } from "lucide-react";
 
-export default function App() {
+export default function App({ blueFixture = false }: { blueFixture?: boolean }) {
   const [route, setRoute] = useState(() => resolveRoute(window.location.pathname));
   const [menuOpen, setMenuOpen] = useState(false);
   const [railCollapsed, setRailCollapsed] = useState(false);
@@ -28,6 +29,7 @@ export default function App() {
   const navigation = useRef<HTMLElement>(null);
   const initialRoute = useRef(true);
   const view = route.view;
+  const navigationRoutes = blueFixture ? [...primaryRoutes, blueRoute] : primaryRoutes;
 
   function navigate(path: string) {
     if (path !== window.location.pathname) window.history.pushState(null, "", path);
@@ -138,7 +140,7 @@ export default function App() {
           </div>
           <div className="sidebar-workspace-label">WORKSPACE</div>
           <nav aria-label="Primary navigation" ref={navigation}>
-            {primaryRoutes.map(item => (
+            {navigationRoutes.map(item => (
               <SidebarLink key={item.path} item={item}
                 active={route.section === item.section} onNavigate={followLink} />
             ))}
@@ -162,6 +164,11 @@ export default function App() {
           </section>}
           {view === "Overview" && <OverviewPanel />}
           {view === "Red Team" && <RedDashboard assessmentId={route.assessmentId} onNavigate={navigate} />}
+          {view === "Blue Team" && (blueFixture
+            ? <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
+            : <Notice title="Blue fixture console unavailable">
+              This console has no Blue fixture store enabled.
+            </Notice>)}
         </main>
       </div>
     </>

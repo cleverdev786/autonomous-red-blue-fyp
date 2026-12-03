@@ -1,0 +1,36 @@
+.blue-fixture-form {
+  display: grid;
+  justify-items: start;
+  gap: .75rem;
+}
+
+.blue-fixture-form select {
+  min-height: 44px;
+  padding-inline: .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.blue-fixture-confirm,
+.blue-fixture-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.blue-fixture-heading { justify-content: space-between; }
+.blue-fixture-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .5rem 1rem;
+  margin-block: 1rem;
+}
+
+.blue-fixture-details dt { color: var(--color-muted); }
+.blue-fixture-details dd { margin: 0; }
+.blue-fixture-details dd,
+.blue-fixture-list a { overflow-wrap: anywhere; }
+.blue-fixture-list li { padding-block: .5rem; }

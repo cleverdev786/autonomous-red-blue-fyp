@@ -9,7 +9,12 @@ from tempfile import TemporaryDirectory
 from typing import Self
 from uuid import UUID, uuid4
 
-from schemas.blue_team import BlueFixtureCommand, BlueFixtureSession, CreateBlueFixtureSession
+from schemas.blue_team import (
+    BlueFixtureCommand,
+    BlueFixtureSession,
+    BlueFixtureSessionStatus,
+    CreateBlueFixtureSession,
+)
 
 
 class BlueFixtureDenied(Exception):
@@ -105,7 +110,11 @@ class BlueFixtureSessions:
             return session, True
 
     def submit(self, operator: str, session_id: UUID, command: BlueFixtureCommand) -> None:
-        with self._authorized_transaction(operator, session_id) as (db, _, now):
+        with self._authorized_transaction(
+            operator,
+            session_id,
+            expected_revision=command.expected_revision,
+        ) as (db, _, now):
             if command.action == "revoke":
                 db.execute(
                     "INSERT INTO revocations VALUES (?, ?)", (str(session_id), now.isoformat())
@@ -113,28 +122,61 @@ class BlueFixtureSessions:
             elif command.action != "check_scope":
                 raise BlueFixtureDenied("operation_denied")
 
+    @staticmethod
+    def _session_row(db: sqlite3.Connection, operator: str, session_id: UUID) -> sqlite3.Row:
+        row = db.execute(
+            """
+            SELECT authorization, revocations.session_id AS revoked
+            FROM sessions LEFT JOIN revocations USING (session_id)
+            WHERE sessions.session_id = ? AND operator = ?
+            """,
+            (str(session_id), operator),
+        ).fetchone()
+        if row is None:
+            raise BlueFixtureDenied("session_not_found")
+        return row
+
+    @staticmethod
+    def _status(row: sqlite3.Row, now: datetime) -> BlueFixtureSessionStatus:
+        session = BlueFixtureSession.model_validate_json(row["authorization"])
+        if row["revoked"] is not None:
+            return BlueFixtureSessionStatus(session=session, status="revoked", revision=2)
+        status = "expired" if session.scope.expires_at <= now else "active"
+        return BlueFixtureSessionStatus(session=session, status=status, revision=1)
+
+    def read(self, operator: str, session_id: UUID) -> BlueFixtureSessionStatus:
+        with self._connect() as db:
+            return self._status(self._session_row(db, operator, session_id), self._clock())
+
+    def list_recent(self, operator: str) -> list[BlueFixtureSessionStatus]:
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT authorization, revocations.session_id AS revoked
+                FROM sessions LEFT JOIN revocations USING (session_id)
+                WHERE operator = ? ORDER BY sessions.rowid DESC LIMIT 25
+                """,
+                (operator,),
+            )
+            now = self._clock()
+            return [self._status(row, now) for row in rows]
+
     @contextmanager
     def _authorized_transaction(
         self,
         operator: str,
         session_id: UUID,
+        *,
+        expected_revision: int | None = None,
     ) -> Iterator[tuple[sqlite3.Connection, BlueFixtureSession, datetime]]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                """
-                SELECT authorization, revocations.session_id AS revoked
-                FROM sessions LEFT JOIN revocations USING (session_id)
-                WHERE sessions.session_id = ? AND operator = ?
-                """,
-                (str(session_id), operator),
-            ).fetchone()
-            if row is None:
-                raise BlueFixtureDenied("session_not_found")
-            if row["revoked"] is not None:
-                raise BlueFixtureDenied("scope_revoked")
-            session = BlueFixtureSession.model_validate_json(row["authorization"])
             now = self._clock().astimezone(UTC)
-            if session.scope.expires_at <= now:
+            view = self._status(self._session_row(db, operator, session_id), now)
+            if expected_revision is not None and expected_revision != view.revision:
+                raise BlueFixtureDenied("stale_revision")
+            if view.status == "revoked":
+                raise BlueFixtureDenied("scope_revoked")
+            if view.status == "expired":
                 raise BlueFixtureDenied("scope_expired")
-            yield db, session, now
+            yield db, view.session, now

@@ -1,13 +1,13 @@
 import type { SVGProps } from "react";
+import type { Section } from "./routes";
 
-type NavName = "Overview" | "Red Team";
-
-const icons: Record<NavName, string> = {
+const icons: Record<Section, string> = {
   Overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   "Red Team": "M12 3 3 7v5c0 5 3 7 9 9 6-2 9-4 9-9V7z M9 12l6-3 M9 12l6 3",
+  "Blue Team": "M12 3 3 7v5c0 5 3 7 9 9 6-2 9-4 9-9V7z M8 12l3 3 5-6",
 };
 
-export function NavIcon({ name, ...props }: { name: NavName } & SVGProps<SVGSVGElement>) {
+export function NavIcon({ name, ...props }: { name: Section } & SVGProps<SVGSVGElement>) {
   return <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
     <path d={icons[name]} />

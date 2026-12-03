@@ -1,4 +1,4 @@
-"""Authenticated B10 fixture commands."""
+"""Authenticated Blue fixture session reads and commands."""
 
 import secrets
 import sqlite3
@@ -25,7 +25,10 @@ def error(status: int, code: str) -> JSONResponse:
 
 
 def denied_response(denied: BlueFixtureDenied) -> JSONResponse:
-    status = {"request_conflict": 409, "session_not_found": 404}.get(denied.code, 403)
+    status = {"request_conflict": 409, "session_not_found": 404, "stale_revision": 409}.get(
+        denied.code,
+        403,
+    )
     return error(status, denied.code)
 
 
@@ -37,12 +40,37 @@ def register_blue_fixture_operator(
     router = APIRouter(prefix="/api/blue")
     csrf_token = secrets.token_urlsafe(32)
 
+    def read_origin_allowed(request: Request) -> bool:
+        origin = request.headers.get("origin")
+        return origin is None or origin in allowed_origins
+
     @router.get("/operator/csrf")
     async def csrf(request: Request) -> JSONResponse:
-        origin = request.headers.get("origin")
-        if origin is not None and origin not in allowed_origins:
+        if not read_origin_allowed(request):
             return error(403, "invalid_origin")
         return response({"csrf_token": csrf_token})
+
+    @router.get("/sessions")
+    def list_sessions(request: Request) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            records = sessions.list_recent(request.state.local_operator)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response({"items": [record.model_dump(mode="json") for record in records]})
+
+    @router.get("/sessions/{session_id}")
+    def read_session(request: Request, session_id: UUID) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            record = sessions.read(request.state.local_operator, session_id)
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(record.model_dump(mode="json"))
 
     async def command_body(request: Request, model: type[Command]) -> Command | JSONResponse:
         if request.headers.get("origin") not in allowed_origins:

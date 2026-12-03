@@ -92,7 +92,9 @@ def create_console_app(
         allow_credentials=True,
     )
     if require_login:
-        install_local_auth(app, allowed_origins=ALLOWED_ORIGINS)
+        install_local_auth(
+            app, allowed_origins=ALLOWED_ORIGINS, blue_fixture=blue_fixture_sessions is not None,
+        )
 
     @app.get("/api/health")
     async def health() -> dict:

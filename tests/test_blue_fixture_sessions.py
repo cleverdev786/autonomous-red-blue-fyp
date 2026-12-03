@@ -74,6 +74,57 @@ def test_authorized_fixture_session_survives_app_recreation(fixture_console):
     assert replay.json() == session
 
 
+def test_reads_report_persisted_scope_and_never_create_work(fixture_console):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    assert client.get(SESSIONS).status_code == 401
+    headers = login(client)
+    assert client.get(SESSIONS, headers=headers).json() == {"items": []}
+    assert client.get(SESSIONS, headers=headers).json() == {"items": []}
+    assert client.get("/api/auth/session", headers=headers).json()["blue_fixture"] is True
+    assert (
+        client.get(SESSIONS, headers={**headers, "Origin": "https://invalid.test"}).status_code
+        == 403
+    )
+    session = client.post(SESSIONS, headers=headers, json=payload).json()
+    path = f"{SESSIONS}/{session['session_id']}"
+    restarted = make_client()
+    headers = login(restarted)
+    detail = restarted.get(path, headers=headers)
+    assert detail.headers["cache-control"] == "no-store"
+    assert detail.json() == {"session": session, "status": "active", "revision": 1}
+    assert restarted.get(SESSIONS, headers=headers).json() == {"items": [detail.json()]}
+    assert restarted.get(path + "/commands", headers=headers).status_code == 405
+    now[0] += timedelta(minutes=20)
+    assert restarted.get(path, headers=headers).json()["status"] == "expired"
+    expired = restarted.post(
+        path + "/commands", headers=headers, json={"action": "revoke", "expected_revision": 1}
+    )
+    assert expired.status_code == 403
+    assert expired.json()["error"]["code"] == "scope_expired"
+
+
+def test_reads_hide_foreign_scopes_and_revision_tracks_revocation(fixture_console, monkeypatch):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    session = client.post(SESSIONS, json=payload, headers=owner).json()
+    path = f"{SESSIONS}/{session['session_id']}"
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-operator")
+    other = login(client, "other-operator")
+    assert client.get(SESSIONS, headers=other).json() == {"items": []}
+    assert client.get(path, headers=other).status_code == 404
+    assert client.get(f"{SESSIONS}/unknown", headers=owner).status_code == 422
+    command = {"action": "revoke", "expected_revision": 1}
+    assert client.post(path + "/commands", json=command, headers=owner).status_code == 200
+    projected = client.get(path, headers=owner).json()
+    assert projected == {"session": session, "status": "revoked", "revision": 2}
+    stale = client.post(path + "/commands", json=command, headers=owner)
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "stale_revision"
+    assert client.get(path, headers=owner).json() == projected
+
+
 def test_concurrent_create_retries_return_same_session(fixture_console):
     make_client, login, payload, _ = fixture_console
     client = make_client()

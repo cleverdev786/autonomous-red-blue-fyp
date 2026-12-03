@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, StrictBool
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 
 from schemas.common import Identifier
 
@@ -39,3 +39,12 @@ class BlueFixtureCommand(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     action: Literal["check_scope", "revoke"]
+    expected_revision: int | None = Field(default=None, strict=True, ge=1)
+
+
+class BlueFixtureSessionStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session: BlueFixtureSession
+    status: Literal["active", "expired", "revoked"]
+    revision: Literal[1, 2]

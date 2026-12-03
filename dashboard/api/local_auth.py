@@ -80,7 +80,9 @@ class RequireLocalSession:
         await self.app(scope, receive, send)
 
 
-def install_local_auth(app: FastAPI, *, allowed_origins: frozenset[str]) -> None:
+def install_local_auth(
+    app: FastAPI, *, allowed_origins: frozenset[str], blue_fixture: bool = False,
+) -> None:
     sessions = LocalSessions()
     app.add_middleware(RequireLocalSession, sessions=sessions)
     router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -88,11 +90,17 @@ def install_local_auth(app: FastAPI, *, allowed_origins: frozenset[str]) -> None
     def approved_origin(request: Request) -> bool:
         return request.headers.get("origin") in allowed_origins
 
+    def profile() -> dict:
+        data = {"authenticated": True, "username": username()}
+        if blue_fixture:
+            data["blue_fixture"] = True
+        return data
+
     @router.get("/session")
     async def session(request: Request) -> JSONResponse:
         if sessions.operator(request.cookies.get(COOKIE)) is None:
             return JSONResponse({"authenticated": False}, status_code=401)
-        return JSONResponse({"authenticated": True, "username": username()})
+        return JSONResponse(profile())
 
     @router.post("/login")
     async def login(command: LoginCommand, request: Request) -> JSONResponse:
@@ -100,7 +108,7 @@ def install_local_auth(app: FastAPI, *, allowed_origins: frozenset[str]) -> None
             return JSONResponse({"error": "Login unavailable."}, status_code=403)
         if not verify(command.username, command.password):
             return JSONResponse({"error": "Invalid username or password."}, status_code=401)
-        response = JSONResponse({"authenticated": True, "username": username()})
+        response = JSONResponse(profile())
         response.set_cookie(
             COOKIE,
             sessions.create(),
