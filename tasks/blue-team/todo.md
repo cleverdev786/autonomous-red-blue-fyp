@@ -800,7 +800,7 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 > Checkpoint after B32: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ### B33 — Triage, grouping and independent classification
-- [ ] **Complete**
+- [x] **Complete with offline fixture verification**
 
 **Depends on:** B31. **Reference:** architecture.md; app-flow.md.
 
@@ -812,7 +812,11 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** agents/blue/triage.py, investigations.py.
 
-**Evidence:** pending.
+**Implementation (2026-12-04).** The owner-scoped `GET /api/blue/sessions/{session_id}/investigations` reads one retained telemetry snapshot without polling sources. It groups independently scored observations by session, runtime, source, normalized route and evidence category. Groups have stable IDs and retain observation references and counts. Ingestion reports preserve counts for exact duplicates, malformed records and dropped records. Proxy associations are attached after scoring as telemetry links without confirmation authority. Unmatched signals remain visible and suspicious groups require independent confirmation.
+
+**Classification policy.** The fixture rules recognize validation rejections, denied file access, server errors and proxy rule matches. Category, severity, confidence and verification are separate fields. The rules use normalized telemetry, with no Red verdicts, evaluation labels or raw payloads. Group IDs identify investigations and do not establish root causes.
+
+**Verification.** The focused run passed 62 tests. The broader offline defensive run passed 250 tests, skipped one opt-in Docker isolation check, and deselected two tests that replay offensive traffic in-process. Fixtures covered benign and suspicious records, deduplication, malformed and unmatched evidence, forged labels, persistence across reopen, degraded CRS telemetry, and authenticated read-only access. All 11 frontend checks, the TypeScript/Vite production build, Ruff lint and formatting, and `git diff --check` passed. Standards review prompted an explicit telemetry-link label, and specification review found no remaining B33 blocker.
 
 ### B34 — Eligible Red-to-Blue continuation
 - [ ] **Complete**
@@ -827,7 +831,7 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** orchestrator/blue_team_flow.py, sessions.py.
 
-**Evidence:** pending.
+**Prerequisite check (2026-12-04).** B13 is complete under the approved offline foundation exception, and the owner accepted B33. The isolated B13/B33 fixture rerun passed 18 tests. B34 is blocked by [B26](#b26--bounded-alternatives-and-unresolved-cases), which remains open with no acceptance evidence for bounded distinct attempts or the unresolved-case flow. B34 implementation and its integrated verification are pending.
 
 ### B35 — Standalone confirmation and remediation path
 - [ ] **Complete**

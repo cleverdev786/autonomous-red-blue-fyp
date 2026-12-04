@@ -420,3 +420,35 @@ def test_b32_coverage_get_is_authenticated_and_read_only(fixture_console, monkey
 
     monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-user")
     assert client.get(coverage, headers=login(client, "other-user")).status_code == 404
+
+
+def test_b33_investigations_get_is_owner_scoped_and_read_only(fixture_console, monkeypatch):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(SESSIONS, headers=owner, json=payload)
+    session = f"{SESSIONS}/{created.json()['session_id']}"
+    path = f"{session}/investigations"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=owner).status_code == 404
+    command = {
+        "action": "start",
+        "request_id": "start-app",
+        "confirmed": True,
+        "expected_revision": 0,
+        "sources": ["fixture-application"],
+        "expires_at": (now[0] + timedelta(minutes=2)).isoformat(),
+    }
+    started = client.post(f"{session}/monitoring", headers=owner, json=command)
+    assert started.status_code == 200
+    report = client.get(path, headers=owner)
+    assert report.status_code == 200
+    assert report.headers["cache-control"] == "no-store"
+    assert report.json()["fixture_only"] is True
+    assert report.json()["groups"] == []
+    assert report.json()["crs_status"] == "out_of_scope"
+    assert report.json()["application_progress"]["status"] == "pending"
+    assert client.get(f"{session}/monitoring", headers=owner).json() == started.json()
+    assert client.get(path, headers={**owner, "Origin": "https://external.test"}).status_code == 403
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-user")
+    assert client.get(path, headers=login(client, "other-user")).status_code == 404

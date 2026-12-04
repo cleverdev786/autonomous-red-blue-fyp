@@ -13,7 +13,7 @@ from infrastructure.blue.crs_source import DockerCRSSource
 from infrastructure.blue.monitoring_source import SourceUnavailable, unseen_stdout
 from schemas.blue_crs import CRSAudit, CRSCoverage, CRSLink
 from schemas.blue_monitoring import FixtureMonitoringStatus, FixtureSourceProgress
-from schemas.blue_observation import ObservationCounts
+from schemas.blue_observation import ObservationCounts, ObservationReport
 from services.blue.monitoring import BlueFixtureMonitoring
 from services.blue.observations import load_ingestion, read_observations
 from services.blue.sessions import BlueFixtureDenied
@@ -182,6 +182,13 @@ class BlueCRSCollector:
             return monitor
 
     def coverage(self, operator: str, session_id: UUID) -> CRSCoverage:
+        application, coverage = self.read_telemetry(operator, session_id)
+        return correlate_coverage(application, coverage)
+
+    def read_telemetry(
+        self, operator: str, session_id: UUID
+    ) -> tuple[ObservationReport, CRSCoverage]:
+        """Read both sources from a single authorized snapshot before correlation."""
         session = str(session_id)
         with self._sessions._connect() as db:
             db.execute("BEGIN")
@@ -195,19 +202,12 @@ class BlueCRSCollector:
             application = read_observations(
                 db, session, monitor.sources.get(_APP, FixtureSourceProgress())
             )
-            requests = [
-                item.observation
-                for item in application.observations
-                if item.observation.origin == "application"
-                and item.observation.fields.event_type == "http_request"
-            ]
             binding = _binding(db, session)
             progress = monitor.sources.get(_SOURCE)
             if progress is None or binding is None:
-                return CRSCoverage(
+                return application, CRSCoverage(
                     status="out_of_scope" if progress is None else "missing",
                     application_status=application.progress.status,
-                    unlinked_application=len(requests),
                 )
             state = _Checkpoint.model_validate_json(binding["checkpoint"])
             status = progress.status
@@ -221,15 +221,12 @@ class BlueCRSCollector:
                 or state.counts.dropped
             ):
                 status = "degraded"
-            links = _links(requests, state.audits)
-            return CRSCoverage(
+            return application, CRSCoverage(
                 status=status,
                 application_status=application.progress.status,
                 cursor=progress.cursor,
                 counts=state.counts,
                 audits=state.audits,
-                links=links,
-                unlinked_application=len(requests) - len(links),
             )
 
     def require_link(self, operator: str, session_id: UUID, application_id: UUID) -> CRSLink:
@@ -250,6 +247,20 @@ class BlueCRSCollector:
                 if link.application_id == application_id:
                     return link
         raise BlueFixtureDenied("crs_coverage_required")
+
+
+def correlate_coverage(application: ObservationReport, coverage: CRSCoverage) -> CRSCoverage:
+    """Attach historical telemetry links without granting coverage for an action."""
+    requests = [
+        item.observation
+        for item in application.observations
+        if item.observation.origin == "application"
+        and item.observation.fields.event_type == "http_request"
+    ]
+    links = _links(requests, coverage.audits)
+    return coverage.model_copy(
+        update={"links": links, "unlinked_application": len(requests) - len(links)}
+    )
 
 
 def _links(requests, audits) -> tuple[CRSLink, ...]:

@@ -1,4 +1,4 @@
-"""Import synthetic Red handoffs into the disposable Blue fixture store."""
+"""Read passive investigations and import synthetic Red handoffs in the fixture store."""
 
 from collections.abc import Iterable
 from hashlib import sha256
@@ -6,13 +6,34 @@ from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
 
+from agents.blue.triage import group_observations
 from schemas.blue_handoff import RetainedFixtureHandoff, SyntheticRedHandoff
+from schemas.blue_triage import TriageReport
 from schemas.common import Identifier
+from services.blue.crs_monitoring import BlueCRSCollector, correlate_coverage
 from services.blue.evidence import prepare_fixture_evidence, verify_retained_evidence
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
 
 FIXTURE_HANDOFF_LIMIT = 64
 _IDENTIFIER = TypeAdapter(Identifier)
+
+
+class BlueFixtureInvestigations:
+    def __init__(self, crs: BlueCRSCollector) -> None:
+        self._crs = crs
+
+    def read(self, operator: str, session_id: UUID) -> TriageReport:
+        application, coverage = self._crs.read_telemetry(operator, session_id)
+        groups = group_observations(session_id, application.observations, coverage.audits)
+        return TriageReport(
+            session_id=session_id,
+            application_progress=application.progress,
+            application_counts=application.counts,
+            crs_status=coverage.status,
+            crs_counts=coverage.counts,
+            groups=groups,
+            telemetry_links=correlate_coverage(application, coverage).links,
+        )
 
 
 class BlueFixtureHandoffs:

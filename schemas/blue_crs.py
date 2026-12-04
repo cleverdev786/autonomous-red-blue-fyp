@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict
 
 from schemas.blue_observation import ObservationCounts
 
+CRSCoverageStatus = Literal[
+    "out_of_scope", "missing", "pending", "available", "unavailable", "degraded", "inactive"
+]
+
 
 class CRSAudit(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -33,9 +37,7 @@ class CRSLink(BaseModel):
 class CRSCoverage(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    status: Literal[
-        "out_of_scope", "missing", "pending", "available", "unavailable", "degraded", "inactive"
-    ]
+    status: CRSCoverageStatus
     application_status: Literal["pending", "available", "unavailable"]
     cursor: int = 0
     counts: ObservationCounts = ObservationCounts()

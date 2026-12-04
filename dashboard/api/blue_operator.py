@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from schemas.blue_monitoring import FixtureMonitoringCommand
 from schemas.blue_team import BlueFixtureCommand, CreateBlueFixtureSession
 from services.blue.crs_monitoring import BlueCRSCollector
+from services.blue.investigations import BlueFixtureInvestigations
 from services.blue.monitoring import BlueFixtureMonitoring
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
 
@@ -47,6 +48,7 @@ def register_blue_fixture_operator(
     csrf_token = secrets.token_urlsafe(32)
     monitoring = BlueFixtureMonitoring(sessions)
     crs = BlueCRSCollector(monitoring)
+    investigations = BlueFixtureInvestigations(crs)
 
     def read_origin_allowed(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -154,6 +156,18 @@ def register_blue_fixture_operator(
         except (sqlite3.Error, ValidationError):
             return error(503, "fixture_store_unavailable")
         return response(record.model_dump(mode="json"))
+
+    @router.get("/sessions/{session_id}/investigations")
+    def read_investigations(request: Request, session_id: UUID) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            report = investigations.read(request.state.local_operator, session_id)
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(report.model_dump(mode="json"))
 
     @router.post("/sessions/{session_id}/monitoring")
     async def submit_monitoring(request: Request, session_id: UUID) -> JSONResponse:

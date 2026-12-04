@@ -300,6 +300,64 @@ def http_event(event_id):
     )
 
 
+@pytest.mark.parametrize("fixture_monitoring", ["fixture-application"], indirect=True)
+def test_b33_groups_retained_alerts_and_keeps_forged_labels_out(fixture_monitoring):
+    from services.blue.crs_monitoring import BlueCRSCollector
+    from services.blue.investigations import BlueFixtureInvestigations
+
+    sessions, started, now = fixture_monitoring
+    owner = OPERATOR, started.session_id
+    monitoring = BlueFixtureMonitoring(sessions)
+    source = FixtureLabSource()
+    base = b',"method":"GET","route_name":"search","run_id":"case-label-private"'
+    rejected = base + b',"status_code":422}'
+    source.lines = (
+        stdout(1, http_event(b"ordinary")[:-1] + base + b',"status_code":200}'),
+        stdout(2, http_event(b"blocked")[:-1] + rejected),
+        stdout(3, http_event(b"blocked")[:-1] + rejected),
+        stdout(4, http_event(b"another")[:-1] + rejected),
+        stdout(5, http_event(b"unmatched")),
+        stdout(6, b'{"component":'),
+        stdout(
+            7,
+            http_event(b"forged")[:-1] + base + b',"status_code":200,"verification":"confirmed",'
+            b'"severity":"critical","ground_truth":"private-example"}',
+        ),
+        stdout(8, http_event(b"failure")[:-1] + base + b',"status_code":503}'),
+    )
+    collector = BlueLabCollector(monitoring, source)
+    collector.start(*owner, "a" * 64)
+    collector.poll(*owner)
+    report = BlueFixtureInvestigations(BlueCRSCollector(monitoring)).read(*owner)
+    groups = {group.category: group for group in report.groups}
+    alert = groups["validation_rejection"]
+    assert alert.route_name == "search"
+    assert alert.classification == "suspicious"
+    assert alert.verification == "unconfirmed"
+    assert (alert.severity, alert.confidence) == ("low", "low")
+    assert alert.observation_count == 2
+    assert len(set(alert.observation_ids)) == 2
+    error = groups["server_error"]
+    assert (error.severity, error.confidence, error.verification) == (
+        "medium",
+        "low",
+        "unconfirmed",
+    )
+    assert groups["no_signal"].observation_count == 2
+    assert groups["insufficient_metadata"].classification == "unknown"
+    assert report.application_counts.duplicates == 1
+    assert report.application_counts.malformed == 1
+    assert report.telemetry_links == ()
+    assert "private" not in report.model_dump_json()
+    assert "critical" not in report.model_dump_json()
+    assert source.reads == 1
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        recovered = BlueFixtureInvestigations(BlueCRSCollector(BlueFixtureMonitoring(reopened)))
+        assert recovered.read(*owner) == report
+        with pytest.raises(BlueFixtureDenied, match="session_not_found"):
+            recovered.read("foreign", owner[1])
+
+
 @pytest.mark.parametrize(
     ("fixture_monitoring", "server_allowed"),
     [("fixture-application", False), (("fixture-application", "fixture-server"), True)],
@@ -507,7 +565,9 @@ def test_b32_missing_proxy_keeps_application_active_and_blocks_dependent_links(f
         crs.require_link(*owner, evidence.observation_id)
 
 
-def crs_audit(*, mode="DetectionOnly", request="same-request-id", interrupted=False, status=200):
+def crs_audit(
+    *, mode="DetectionOnly", request="same-request-id", interrupted=False, status=200, rule=True
+):
     import json
 
     return json.dumps(
@@ -523,10 +583,69 @@ def crs_audit(*, mode="DetectionOnly", request="same-request-id", interrupted=Fa
                     }
                 },
                 "response": {"http_code": status},
-                "messages": [{"message": "secret-payload", "details": {"ruleId": "123456"}}],
+                "messages": (
+                    [{"message": "secret-payload", "details": {"ruleId": "123456"}}] if rule else []
+                ),
             }
         }
     ).encode()
+
+
+@pytest.mark.parametrize(
+    "fixture_monitoring", [("fixture-application", "fixture-crs")], indirect=True
+)
+def test_b33_proxy_associations_do_not_upgrade_scores_or_hide_unmatched_alerts(fixture_monitoring):
+    from services.blue.crs_monitoring import BlueCRSCollector
+    from services.blue.investigations import BlueFixtureInvestigations
+
+    sessions, started, _ = fixture_monitoring
+    owner = OPERATOR, started.session_id
+    monitoring = BlueFixtureMonitoring(sessions)
+    app = FixtureLabSource()
+    app.lines = (
+        stdout(
+            1,
+            http_event(b"ordinary")[:-1]
+            + b',"run_id":"example-run","route_name":"health","status_code":200}',
+        ),
+    )
+    collector = BlueLabCollector(monitoring, app)
+    collector.start(*owner, "a" * 64)
+    collector.poll(*owner)
+
+    proxy = FixtureLabSource()
+    crs = BlueCRSCollector(monitoring, lambda *_: proxy)
+    investigations = BlueFixtureInvestigations(crs)
+    (app_group,) = investigations.read(*owner).groups
+    assert app_group.classification == "no_signal"
+
+    crs.start(*owner, "b" * 64)
+    proxy.lines = (
+        stdout(2, crs_audit()),
+        stdout(3, crs_audit(request="unmatched")),
+        stdout(4, crs_audit(mode="On")),
+        stdout(5, crs_audit(request="ordinary-proxy-request", rule=False)),
+    )
+    crs.poll(*owner)
+    report = investigations.read(*owner)
+    assert report.crs_status == "degraded"
+    assert report.crs_counts.malformed == 1
+    assert app_group in report.groups
+    alert = next(group for group in report.groups if group.category == "proxy_rule_match")
+    assert alert.origin == "crs"
+    assert alert.route_name is None
+    assert alert.rule_ids == (123456,)
+    assert alert.observation_count == 2
+    assert alert.classification == "suspicious"
+    assert alert.verification == "unconfirmed"
+    assert alert.verification_reason == "independent_confirmation_required"
+    assert any(group.origin == "crs" and group.category == "no_signal" for group in report.groups)
+    (link,) = report.telemetry_links
+    assert link.application_id in app_group.observation_ids
+    assert link.proxy_id in alert.observation_ids
+    assert link.attribution_confirmed is False
+    assert "unmatched" not in report.model_dump_json()
+    assert (app.reads, proxy.reads) == (1, 1)
 
 
 @pytest.mark.parametrize(
