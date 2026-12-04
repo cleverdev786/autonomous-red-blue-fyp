@@ -10,7 +10,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
+from schemas.blue_monitoring import FixtureMonitoringCommand
 from schemas.blue_team import BlueFixtureCommand, CreateBlueFixtureSession
+from services.blue.crs_monitoring import BlueCRSCollector
+from services.blue.monitoring import BlueFixtureMonitoring
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
 
 Command = TypeVar("Command", bound=BaseModel)
@@ -25,10 +28,13 @@ def error(status: int, code: str) -> JSONResponse:
 
 
 def denied_response(denied: BlueFixtureDenied) -> JSONResponse:
-    status = {"request_conflict": 409, "session_not_found": 404, "stale_revision": 409}.get(
-        denied.code,
-        403,
-    )
+    status = {
+        "monitor_already_started": 409,
+        "monitor_not_found": 404,
+        "request_conflict": 409,
+        "session_not_found": 404,
+        "stale_revision": 409,
+    }.get(denied.code, 403)
     return error(status, denied.code)
 
 
@@ -39,6 +45,8 @@ def register_blue_fixture_operator(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/blue")
     csrf_token = secrets.token_urlsafe(32)
+    monitoring = BlueFixtureMonitoring(sessions)
+    crs = BlueCRSCollector(monitoring)
 
     def read_origin_allowed(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -122,5 +130,44 @@ def register_blue_fixture_operator(
         except (sqlite3.Error, ValidationError):
             return error(503, "fixture_store_unavailable")
         return response({"action": command.action, "fixture_only": True})
+
+    @router.get("/sessions/{session_id}/monitoring")
+    def read_monitoring(request: Request, session_id: UUID) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            record = monitoring.read(request.state.local_operator, session_id)
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(record.model_dump(mode="json"))
+
+    @router.get("/sessions/{session_id}/monitoring/coverage")
+    def read_coverage(request: Request, session_id: UUID) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            record = crs.coverage(request.state.local_operator, session_id)
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(record.model_dump(mode="json"))
+
+    @router.post("/sessions/{session_id}/monitoring")
+    async def submit_monitoring(request: Request, session_id: UUID) -> JSONResponse:
+        command = await command_body(request, FixtureMonitoringCommand)
+        if isinstance(command, JSONResponse):
+            return command
+        try:
+            record = await run_in_threadpool(
+                monitoring.submit, request.state.local_operator, session_id, command.root
+            )
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(record.model_dump(mode="json"))
 
     return router

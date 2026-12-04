@@ -31,11 +31,13 @@ class BlueFixtureSessions:
     def __init__(self, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self._clock = clock
         self._directory: TemporaryDirectory[str] | None = None
+        self._database: Path | None = None
 
     def __enter__(self) -> Self:
-        if self._directory is not None:
+        if self._database is not None:
             raise RuntimeError("The fixture store is already open.")
         directory = self._directory = TemporaryDirectory(prefix="mars-blue-fixture-")
+        self._database = Path(directory.name) / "sessions.sqlite3"
         try:
             with self._connect(create=True) as db:
                 db.executescript("""
@@ -46,6 +48,18 @@ class BlueFixtureSessions:
                         authorization TEXT NOT NULL,
                         UNIQUE (operator, request_id)
                     );
+                    CREATE TABLE fixture_monitors (
+                        session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
+                        state TEXT NOT NULL,
+                        last_command TEXT NOT NULL
+                    );
+                    CREATE TABLE lab_monitor_sources (
+                        session_id TEXT PRIMARY KEY REFERENCES fixture_monitors(session_id),
+                        container_id TEXT NOT NULL UNIQUE,
+                        container_started_at TEXT NOT NULL,
+                        since TEXT NOT NULL,
+                        anchor TEXT
+                    );
                     CREATE TABLE revocations (
                         session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
                         revoked_at TEXT NOT NULL
@@ -53,21 +67,43 @@ class BlueFixtureSessions:
                 """)
         except BaseException:
             self._directory = None
+            self._database = None
             directory.cleanup()
             raise
         return self
 
     def __exit__(self, *_exc_info) -> None:
         directory, self._directory = self._directory, None
+        self._database = None
         if directory is not None:
             directory.cleanup()
 
+    @property
+    def database_path(self) -> Path:
+        if self._database is None:
+            raise sqlite3.OperationalError("The fixture store is closed.")
+        return self._database
+
+    @classmethod
+    @contextmanager
+    def reopen(
+        cls, database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ) -> Iterator[Self]:
+        """Borrow an existing, owner-controlled lab database without recreating it."""
+        if not database.is_absolute():
+            raise ValueError("The lab database path must be absolute.")
+        store = cls(clock=clock)
+        store._database = database
+        try:
+            with store._connect():
+                pass
+            yield store
+        finally:
+            store._database = None
+
     @contextmanager
     def _connect(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
-        directory = self._directory
-        if directory is None:
-            raise sqlite3.OperationalError("The fixture store is closed.")
-        path = Path(directory.name) / "sessions.sqlite3"
+        path = self.database_path
         # After initialization, losing the fixture store must not silently reset grants.
         uri = f"{path.as_uri()}?mode={'rwc' if create else 'rw'}"
         with closing(sqlite3.connect(uri, uri=True)) as db, db:

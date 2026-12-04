@@ -722,7 +722,7 @@ Fixture results stay outside the operational report store and satisfy zero candi
 ## Phase 4 — Monitoring and triage
 
 ### B30 — Authorized monitoring lifecycle
-- [ ] **Complete**
+- [x] **Complete for the qualified disposable lab**
 
 **Depends on:** B12,B07. **Reference:** app-flow.md; architecture.md.
 
@@ -734,10 +734,18 @@ Fixture results stay outside the operational report store and satisfy zero candi
 
 **Likely areas:** agents/blue/monitoring.py, sessions.py.
 
-**Evidence:** pending.
+**Implementation (2026-12-04).** The authenticated fixture API starts one monitor per explicitly authorized session with selected sources and an expiry bounded by the session grant. A separate trusted host entry point binds the application stdout source to an exact, labeled, hardened Docker runtime using the qualified B07 image. Registration and start are explicit. Only the host entry point can bind the runtime or poll Docker. Each poll reads a bounded window over the local socket and commits the source status, cursor and resume fingerprint together. An ambiguous or missing resume point makes the source unavailable and preserves the prior cursor. Stop, cancel, expiry and revocation stop collection and preserve checkpoints and retained handoff evidence.
+
+**Disposable lab evidence.** The [B30 harness](qualification/b30_monitoring.py) passed all four shutdown cases using Docker Engine 29.7.2. Each case used a separate networkless container running the Store's actual structured emitter. The collector denied a mismatched session label, excluded the pre-grant event, recovered cursor 0 → 1 → 2 → 3 across fresh Python processes and left the final cursor at 3 after a post-shutdown event. Collector processes reopened the same owner-controlled SQLite database. The before and after Docker container inventories matched.
+
+**Verification.** The focused regression run passed 106 tests. With the isolated wrapper and B07 tooling, the final full suite passed 686 tests and skipped four separate opt-in lab checks. All 11 frontend checks, the TypeScript/Vite build, Ruff lint and formatting, and `git diff --check` passed. The standards and B30 specification reviews found no remaining blocker.
+
+**Test count reconciliation.** A clean checkout of `b47f149` with the same B07 tooling produced 667 passes, four opt-in skips and one desktop-entry test failure due to the checkout's absolute path. The desktop test passed on rerun with its launcher paths relocated inside the temporary checkout. That accounts for 668 baseline passes and, with the original 12 B30 cases, the previously reported 680. The historical B19 count of 690 could not be reproduced.
+
+**Limits.** This covers qualified disposable Docker stdout and restarts within the owned lab store's lifetime. The collector stores cursor metadata and fingerprints. B31 still owns structured ingestion and rotation recovery. Red routing, active Red runtimes, CRS integration, and G1–G12 candidate acceptance remain outside this change.
 
 ### B31 — Structured observation ingestion
-- [ ] **Complete**
+- [x] **Complete for the qualified stdout source**
 
 **Depends on:** B30. **Reference:** security-design.md.
 
@@ -749,10 +757,14 @@ Fixture results stay outside the operational report store and satisfy zero candi
 
 **Likely areas:** agents/blue/monitoring.py, monitoring_adapter.py.
 
-**Evidence:** pending.
+**Evidence (2026-12-04).** B31 reuses B30's registered Docker stdout, authorization checks, and durable cursor. Application records and explicitly scoped server access lines are projected onto fixed safe fields with session, source, collector and runtime provenance, daemon and collection timestamps, and a digest. Raw payloads, paths, addresses, and credentials are discarded. Correlation hints are keyed per session and carry no attribution authority. Unrecognized structured events remain available as metadata-only observations. The cursor, observations, and counts commit together.
+
+**Bounds and recovery.** The parser accepts payloads up to 4 KiB, and the disposable store retains at most 512 observations per session. Reports include source progress and accepted, malformed, dropped, duplicate and coverage-gap counts. Rotation with a missing anchor can resume from a fully newer daemon window and records the gap without assuming a count for unseen lines. Ambiguous windows preserve the checkpoint and report the source unavailable. Exact replays and repeated emitter IDs with equivalent safe fields are deduplicated. Conflicting records are retained.
+
+**Verification.** The isolated monitoring and Blue/Red regression run passed 113 tests. With the qualified B07 tooling, the full offline suite passed 693 tests and skipped four opt-in lab checks. Fixtures covered split Docker frames, partial lines, redaction, source and operator scope, oversized and malformed input, duplicate replay, rotation across reopen, retention limits, and rollback when authorization expires during collection. Ruff lint and formatting and `git diff --check` passed. Standards and specification review found no remaining B31 blocker.
 
 ### B32 — Passive CRS source and degradation
-- [ ] **Complete**
+- [x] **Complete with disposable live acceptance**
 
 **Depends on:** B31,B06. **Reference:** research.md; security-design.md.
 
@@ -764,7 +776,26 @@ Fixture results stay outside the operational report store and satisfy zero candi
 
 **Likely areas:** infrastructure/blue/monitoring_adapter.py, config.
 
-**Evidence:** pending.
+**Implementation (2026-12-04).** The trusted host collector can bind a separately created proxy to the existing lab origin after explicit CRS scope authorization. It admits the B07 CRS image with the B06 detection-only and JSON audit settings, the pinned startup environment, and the qualified shared loopback topology with no published ports. The collector's Docker operations are read-only, and Red routing stays on its existing direct path.
+
+**Coverage.** The authenticated fixture coverage endpoint distinguishes an unselected or missing source, a pending first read, available coverage, and degraded, unavailable or inactive coverage. Application collection continues when CRS is absent or unavailable. The collector retains bounded detection-only audit metadata and links it to a unique application observation when session-keyed run and request hints, response status and timestamps agree. Links are telemetry associations. Direct traffic is outside proxy visibility, and unlinked requests have no established CRS coverage. Actions requiring a CRS link fail closed when the source is unavailable, the coverage is degraded, or the requested association is absent or ambiguous.
+
+**Disposable live acceptance (2026-12-04).** With owner authorization, the [B32 harness](qualification/b32_live.py) ran the pinned B07 Store and CRS images on Docker Engine 29.7.2, Linux AMD64. The Store listened on loopback, the proxy shared only its disposable network namespace, and neither published ports. Eight ordinary GET pairs across health, search, documents and a registered file matched in status (200), content type and response body SHA-256. The live adapter retained eight detection-only audit observations and linked all eight to their corresponding proxied requests. None of the eight direct requests had a CRS link.
+
+**Live degradation and cleanup.** Sixty-eight ordinary proxied health requests returned the same response as direct health while the collector was paused. The next poll observed a lost read window, recorded one CRS coverage gap, retained the prior audits and blocked the coverage-dependent action. Stopping the disposable proxy changed CRS coverage to unavailable and continued to block the action. The subsequent direct health request matched its baseline response and advanced the application cursor while the CRS cursor and retained audits stayed fixed. Both owned containers were removed. The before and after Docker container and image inventories matched. Red routing was untouched.
+
+**Adapter corrections.** The live Docker API omits the unset `Tmpfs` field. The adapter now accepts that representation and rejects configured tmpfs mounts. It also requires the lab's bounded `json-file` settings of two 1 MiB log files. The source regression covers both changes. The harness uses Uvicorn already present in the qualified target image and a standard-library HTTP client.
+
+**Coverage limits.** The live result applies to the qualified disposable topology and the exercised ordinary traffic. Direct traffic bypasses the proxy. A recorded coverage gap does not establish how many audit records were lost. Correlation remains a telemetry association, and CRS observations satisfy no candidate acceptance gate.
+
+```sh
+python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
+  .venv/bin/python -B tasks/blue-team/qualification/b32_live.py
+```
+
+**Verification.** The focused Blue/Red suite passed 118 tests. The full offline suite passed 698 tests with four opt-in lab checks skipped. Tests covered pinned source admission and revalidation, rejecting enforcing and duplicate mode settings, detection-only audit parsing and redaction, correlation ambiguity, missing and unavailable sources, and the authenticated read-only coverage endpoint. All 11 frontend checks, the production build, Ruff lint and formatting, and `git diff --check` passed. Standards and specification review found no remaining offline blocker.
+
+**Post-live regression.** After the adapter corrections, 92 focused tests and 698 full-suite tests passed. The full offline run skipped four opt-in lab checks. Ruff lint and formatting and `git diff --check` passed. The live acceptance review found no remaining B32 blocker.
 
 > Checkpoint after B32: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 

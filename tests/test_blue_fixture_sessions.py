@@ -271,3 +271,152 @@ def test_fixture_lifespan_never_initializes_red(monkeypatch):
                 pass
 
         asyncio.run(run_lifespan())
+
+
+def test_monitoring_requires_explicit_scope_and_authentication(fixture_console):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    headers = login(client)
+    session = client.post(SESSIONS, json=payload, headers=headers).json()
+    path = f"{SESSIONS}/{session['session_id']}/monitoring"
+    start = {
+        "action": "start",
+        "request_id": "start-monitor",
+        "expected_revision": 0,
+        "confirmed": True,
+        "sources": ["fixture-application", "fixture-server"],
+        "expires_at": (now[0] + timedelta(minutes=10)).isoformat(),
+    }
+    assert client.get(path, headers=headers).status_code == 404
+    assert client.post(path, json=start).status_code == 401
+    assert (
+        client.post(path, json=start, headers={**headers, "X-Blue-CSRF": "invalid"}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            path, json=start, headers={**headers, "Origin": "https://untrusted.test"}
+        ).status_code
+        == 403
+    )
+    for changes, status in (
+        ({"confirmed": False}, 403),
+        ({"sources": []}, 422),
+        ({"sources": ["fixture-server", "fixture-server"]}, 422),
+        ({"sources": ["/var/log/server.log"]}, 422),
+        ({"expires_at": now[0].isoformat()}, 403),
+        ({"expires_at": (now[0] + timedelta(minutes=21)).isoformat()}, 403),
+    ):
+        assert client.post(path, json={**start, **changes}, headers=headers).status_code == status
+    assert client.get(path, headers=headers).status_code == 404
+
+    created = client.post(path, json=start, headers=headers)
+    assert created.status_code == 200
+    view = created.json()
+    assert view["session_id"] == session["session_id"]
+    assert view["status"] == "active"
+    assert view["revision"] == 1
+    assert view["sources"] == {
+        "fixture-application": {"cursor": 0, "status": "pending"},
+        "fixture-server": {"cursor": 0, "status": "pending"},
+    }
+
+    restarted = make_client()
+    headers = login(restarted)
+    assert restarted.get(path, headers=headers).json() == view
+    assert restarted.post(path, json=start, headers=headers).json() == view
+
+
+@pytest.mark.parametrize(
+    ("transition", "expected"),
+    [("stop", "stopped"), ("cancel", "cancelled"), ("expiry", "expired"), ("revoke", "revoked")],
+)
+def test_monitoring_terminal_transitions_preserve_progress(
+    fixture_console, monkeypatch, transition, expected
+):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    headers = login(client)
+    session = client.post(SESSIONS, json=payload, headers=headers).json()
+    session_path = f"{SESSIONS}/{session['session_id']}"
+    path = f"{session_path}/monitoring"
+    start = {
+        "action": "start",
+        "request_id": "start-monitor",
+        "expected_revision": 0,
+        "confirmed": True,
+        "sources": ["fixture-server"],
+        "expires_at": (now[0] + timedelta(minutes=10)).isoformat(),
+    }
+    active = client.post(path, headers=headers, json=start).json()
+    finish = {"action": transition, "request_id": "finish-monitor", "expected_revision": 1}
+
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-operator")
+    other = login(client, "other-operator")
+    assert client.get(path, headers=other).status_code == 404
+    assert client.post(path, json=start, headers=other).status_code == 404
+
+    if transition == "expiry":
+        now[0] += timedelta(minutes=10)
+        denied = client.post(path, headers=headers, json={**finish, "action": "stop"})
+        assert denied.json()["error"]["code"] == "monitor_expired"
+    elif transition == "revoke":
+        result = client.post(session_path + "/commands", headers=headers, json=finish)
+        assert result.status_code == 422  # Fixture scope commands have their own contract.
+        result = client.post(
+            session_path + "/commands",
+            headers=headers,
+            json={"action": "revoke", "expected_revision": 1},
+        )
+        assert result.status_code == 200
+    else:
+        assert (
+            client.post(path, headers=headers, json={**finish, "expected_revision": 2}).status_code
+            == 409
+        )
+        finished = client.post(path, headers=headers, json=finish)
+        assert finished.status_code == 200
+        assert finished.json()["revision"] == 2
+        assert client.post(path, headers=headers, json=finish).json() == finished.json()
+
+    terminal = client.get(path, headers=headers).json()
+    assert terminal["status"] == expected
+    assert terminal["sources"] == active["sources"]
+    assert client.post(path, headers=headers, json=start).status_code >= 400
+    assert client.get(path, headers=headers).json() == terminal
+
+
+def test_b32_coverage_get_is_authenticated_and_read_only(fixture_console, monkeypatch):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(SESSIONS, headers=owner, json=payload)
+    monitor = f"{SESSIONS}/{created.json()['session_id']}/monitoring"
+    coverage = f"{monitor}/coverage"
+    assert client.get(coverage).status_code == 401
+    assert client.get(coverage, headers=owner).status_code == 404
+    command = {
+        "action": "start",
+        "request_id": "with-crs",
+        "confirmed": True,
+        "expected_revision": 0,
+        "sources": ["fixture-crs"],
+        "expires_at": (now[0] + timedelta(minutes=2)).isoformat(),
+    }
+    assert client.post(monitor, headers=owner, json=command).status_code == 422
+    command["sources"] = ["fixture-application", "fixture-crs"]
+    assert client.post(monitor, headers=owner, json=command).status_code == 200
+    before = client.get(monitor, headers=owner).json()
+    read = client.get(coverage, headers=owner)
+    assert read.status_code == 200
+    assert read.json()["status"] == "missing"
+    assert read.json()["direct_traffic_covered"] is False
+    assert read.headers["cache-control"] == "no-store"
+    assert client.get(monitor, headers=owner).json() == before
+    assert (
+        client.get(coverage, headers={**owner, "Origin": "https://external.test"}).status_code
+        == 403
+    )
+
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-user")
+    assert client.get(coverage, headers=login(client, "other-user")).status_code == 404
