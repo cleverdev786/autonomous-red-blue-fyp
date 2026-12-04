@@ -558,7 +558,22 @@ b17_tool_packages=$("$MARS_B07_TOOLS_PYTHON" -c 'import sysconfig; print(sysconf
 
 **Likely areas:** agents/blue/patch_generation.py, generated-test templates.
 
-**Evidence:** pending.
+**Offline progress (2026-12-04).** Candidate validation now records a SHA-256 digest for each explicitly staged generated test, alongside the candidate tree and patch digest. All three are computed from the same validated file bytes. Tests show that changing a generated fixture changes its digest, tree and patch identity, and that a generated path linked to an external verifier fixture is rejected. Protected verifier code and data are unchanged.
+
+**Defensive regression templates (2026-12-04).** The offline SQLite and SQLAlchemy fixtures check the expected placeholders and separate driver arguments before forwarding to an in-memory database. Negative controls reject inlined, wrong, extra and swapped values before any driver call. Legitimate behavior checks cover ordinary values, apostrophes, Unicode, lookup misses and a mismatched secondary value, preserving the cursor and mapping contracts. Candidate fixtures distinguish source and generated-file changes and keep branch refs separate even for identical edits. Generated workspace fixtures reject file symlinks, hard links and directory symlinks to protected verifier fixtures, with verifier code and expectation bytes checked afterward.
+
+**Verification.** The focused offline Blue suite passed 163 tests through the isolated wrapper with the provisioned LibCST environment. The opt-in Docker baseline check was skipped. Ruff lint, Ruff format and `git diff --check` passed.
+
+**Authorized Docker isolation check (2026-12-04).** The [B18 fixture harness](qualification/b18_isolation.py) passed on Docker Engine 29.7.2 using the already-loaded B07 target image `sha256:b16d5ddf5a175e348fc7f8d63daa9f0d42e83d80235c6bd176d0f27ac70a5424` on Linux AMD64. Admission rejected a disposable container with an extra inert bind at `/oracle` before startup. The admitted generated fixture had one read-only fixture bind, an 8 MiB private runtime tmpfs, no network or shared IPC, UID/GID 10001, no effective capabilities, seccomp and no-new-privileges. It observed no verifier, schema or Docker socket paths and received `EROFS` when writing to the root filesystem. It wrote a marker to its own tmpfs and emitted a fake pass.
+
+The two observation containers started with empty runtime state. Before and after each run, the harness checked the container ID, image ID, fixture digest label and mount configuration. The protected host verifier received the observed document bytes and rejected `Preview` for the expected reason, then accepted `Welcome`. Its other responses were synthetic. The verifier and schema hashes matched before and after. A separate Docker inventory comparison around the harness run confirmed the container, image, network and volume lists matched after cleanup. Final stdout SHA-256 `465015d6b65c6e8b696cbb0ea09d2e5774fd832a889574df6144de4fc83cdb48`. The focused candidate repository and Red verifier regressions passed 43 tests. Ruff lint, Ruff format and `git diff --check` passed.
+
+```sh
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B tasks/blue-team/qualification/b18_isolation.py --live
+```
+
+**Open acceptance.** The live evidence covers the qualified benign Docker fixture configuration. Actual-candidate runtime isolation, qualified evidence-derived test generation and independent baseline-fail/candidate-pass evidence bound to the exact candidate (G8) remain outstanding. The Docker authorization covered disposable benign fixtures only.
 
 ### B19 — Independent verification report slice
 - [ ] **Complete**

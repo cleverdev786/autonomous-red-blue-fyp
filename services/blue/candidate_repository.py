@@ -48,6 +48,12 @@ _DIFF = (
 
 
 @dataclass(frozen=True, slots=True)
+class GeneratedTestDigest:
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class CandidateDelta:
     branch_ref: str
     baseline: BaselineIdentity
@@ -59,6 +65,7 @@ class CandidateDelta:
     insertions: int
     deletions: int
     patch: bytes = field(repr=False)
+    generated_tests: tuple[GeneratedTestDigest, ...] = ()
 
     @property
     def patch_sha256(self) -> str:
@@ -474,6 +481,10 @@ class CandidateRepository:
         ):
             raise CandidateDenied("candidate_ref_mismatch")
         self._authorize("validate_delta", scope, self._root)
+        # Bind the files from the same checked bytes that produced the staged tree.
+        generated_tests = tuple(
+            GeneratedTestDigest(name, sha256(files[name]).hexdigest()) for name in sorted(generated)
+        )
         return CandidateDelta(
             scope.branch_ref,
             scope.baseline,
@@ -485,4 +496,5 @@ class CandidateRepository:
             insertions,
             deletions,
             patch,
+            generated_tests=generated_tests,
         )

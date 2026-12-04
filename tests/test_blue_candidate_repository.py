@@ -53,6 +53,9 @@ def test_candidate_ref_is_separate_and_validation_leaves_origin_and_baseline_unc
         assert receipt.patch_sha256 == sha256(receipt.patch).hexdigest()
         assert receipt.tree != receipt.base_tree
         assert receipt.paths == (SOURCE, GENERATED)
+        [artifact] = receipt.generated_tests
+        assert artifact.path == GENERATED
+        assert artifact.sha256 == sha256(b"# generated fixture\n").hexdigest()
         assert receipt.insertions == 2
         assert receipt.deletions == 1
         assert receipt == workspace.validate(staged_tests=(GENERATED,))
@@ -79,6 +82,60 @@ def test_candidate_ref_is_separate_and_validation_leaves_origin_and_baseline_unc
     assert all(grant == scope and location == root for _, grant, location in admitted)
 
 
+@pytest.mark.parametrize("changed_file", ["source", "generated"])
+def test_generated_test_bytes_are_bound_to_the_validated_candidate(candidate, changed_file):
+    _, snapshot, _, repository, scope, _ = candidate
+    initial_test = b"# first fixture\n"
+    updated_test = initial_test if changed_file == "source" else b"# second fixture\n"
+    with repository.workspace(snapshot, scope) as workspace:
+        source = workspace.path / SOURCE
+        source.write_text("# ordinary fixture change\n")
+        source_only = workspace.validate()
+        assert source_only.generated_tests == ()
+        test = workspace.path / GENERATED
+        test.parent.mkdir()
+        test.write_bytes(initial_test)
+        test.chmod(0o644)
+        first = workspace.validate(staged_tests=(GENERATED,))
+        if changed_file == "source":
+            source.write_text("# different ordinary fixture change\n")
+        else:
+            test.write_bytes(updated_test)
+        second = workspace.validate(staged_tests=(GENERATED,))
+
+    assert first.base_tree == second.base_tree
+    assert first.tree != second.tree
+    assert first.patch_sha256 != second.patch_sha256
+    assert first.generated_tests[0].sha256 == sha256(initial_test).hexdigest()
+    assert second.generated_tests[0].sha256 == sha256(updated_test).hexdigest()
+
+
+@pytest.mark.parametrize("alias", ["symlink", "hardlink", "directory-symlink"])
+def test_staged_generated_path_cannot_reference_protected_verifier(candidate, tmp_path, alias):
+    _, snapshot, _, repository, scope, _ = candidate
+    protected = tmp_path / "protected-verifier"
+    protected.mkdir()
+    oracle = protected / Path(GENERATED).name
+    expectations = protected / "expectations.json"
+    oracle.write_bytes(b"# protected verifier fixture\n")
+    expectations.write_bytes(b'{"fixture": "expected"}\n')
+    with repository.workspace(snapshot, scope) as workspace:
+        assert not (workspace.path / "verification").exists()
+        test = workspace.path / GENERATED
+        if alias == "directory-symlink":
+            test.parent.symlink_to(protected, target_is_directory=True)
+        else:
+            test.parent.mkdir()
+            if alias == "symlink":
+                test.symlink_to(oracle)
+            else:
+                test.hardlink_to(oracle)
+        with pytest.raises(CandidateDenied, match="unsafe_candidate_entry"):
+            workspace.validate(staged_tests=(GENERATED,))
+    assert oracle.read_bytes() == b"# protected verifier fixture\n"
+    assert expectations.read_bytes() == b'{"fixture": "expected"}\n'
+
+
 def test_symbolic_candidate_ref_to_independent_main_is_denied(candidate):
     _, snapshot, root, repository, scope, _ = candidate
     with repository.workspace(snapshot, scope) as workspace:
@@ -92,7 +149,8 @@ def test_symbolic_candidate_ref_to_independent_main_is_denied(candidate):
         assert git(root, git_dir, "rev-parse", "refs/heads/main") == receipt.base_commit
 
 
-def test_distinct_attempts_share_only_immutable_baseline(candidate):
+@pytest.mark.parametrize("same_bytes", [False, True], ids=["different-edits", "identical-edits"])
+def test_distinct_attempts_have_separate_branch_refs(candidate, same_bytes):
     checkout, snapshot, root, repository, scope, _ = candidate
     second = scope.model_copy(update={"attempt_id": uuid4()})
     with (
@@ -101,11 +159,12 @@ def test_distinct_attempts_share_only_immutable_baseline(candidate):
     ):
         baseline_bytes = (other.path / SOURCE).read_bytes()
         (first.path / SOURCE).write_text("# first draft\n")
-        (other.path / SOURCE).write_text("# second draft\n")
+        (other.path / SOURCE).write_text("# first draft\n" if same_bytes else "# second draft\n")
         one, two = first.validate(), other.validate()
         assert one.branch_ref != two.branch_ref
         assert one.base_commit == two.base_commit
-        assert one.tree != two.tree
+        assert (one.tree == two.tree) == same_bytes
+        assert (one.patch_sha256 == two.patch_sha256) == same_bytes
         assert first.path != other.path
         assert (checkout / SOURCE).read_bytes() == baseline_bytes
     git_dir = f"--git-dir={root / 'target.git'}"

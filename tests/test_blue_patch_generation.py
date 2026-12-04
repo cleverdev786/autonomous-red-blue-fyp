@@ -5,6 +5,7 @@ from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from types import CodeType, FunctionType, SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -27,6 +28,45 @@ from tests.test_blue_source_snapshot import APP
 from tests.test_blue_source_snapshot import baseline as baseline  # noqa: PLC0414
 
 pytest.importorskip("libcst")
+
+SQLITE_LOOKUP = "SELECT payload FROM notes WHERE label = ?"
+SQLALCHEMY_LOOKUP = (
+    "SELECT result FROM samples WHERE label = :mars_value_1 AND digest = :mars_value_2 LIMIT 1"
+)
+
+
+@pytest.mark.parametrize(
+    ("statement", "parameters", "expected_statement", "expected_parameters"),
+    [
+        ("SELECT payload FROM notes WHERE label = 'Ordinary'", (), SQLITE_LOOKUP, ("Ordinary",)),
+        (SQLITE_LOOKUP, ("different value",), SQLITE_LOOKUP, ("Ordinary",)),
+        (SQLITE_LOOKUP, ("Ordinary", "extra value"), SQLITE_LOOKUP, ("Ordinary",)),
+        (
+            SQLALCHEMY_LOOKUP,
+            {"mars_value_1": "ordinary digest", "mars_value_2": "Ordinary"},
+            SQLALCHEMY_LOOKUP,
+            {"mars_value_1": "Ordinary", "mars_value_2": "ordinary digest"},
+        ),
+    ],
+    ids=["inlined-value", "wrong-value", "extra-value", "swapped-named-values"],
+)
+def test_binding_template_rejects_incorrect_driver_calls(
+    statement, parameters, expected_statement, expected_parameters
+):
+    driver_execute = Mock()
+    execute = _binding_template(driver_execute, expected_statement, expected_parameters)
+    with pytest.raises(AssertionError):
+        execute(statement, parameters)
+    driver_execute.assert_not_called()
+
+
+def _binding_template(execute, expected_statement, expected_parameters):
+    def run(statement, parameters):
+        assert str(statement) == expected_statement
+        assert parameters == expected_parameters
+        return execute(statement, parameters)
+
+    return Mock(side_effect=run)
 
 
 def _generate(snapshot, prepared, site, repository, scope):
@@ -140,13 +180,20 @@ def test_sqlite_binding_preserves_cursor_and_matches_legitimate_values(snapshot_
             [
                 ("Ordinary", "second"),
                 ("O'Neil", "first"),
+                ("Málaga", "third"),
             ],
         )
-        cursor = lookup(connection, "O'Neil")
-        assert isinstance(cursor, sqlite3.Cursor)
-        assert cursor.fetchone() == ("first",)
-        assert lookup(connection, "Ordinary").fetchone() == ("second",)
-        assert lookup(connection, "missing").fetchone() is None
+        for key, expected in (
+            ("O'Neil", ("first",)),
+            ("Ordinary", ("second",)),
+            ("Málaga", ("third",)),
+            ("missing", None),
+        ):
+            execute = _binding_template(connection.execute, SQLITE_LOOKUP, (key,))
+            cursor = lookup(SimpleNamespace(execute=execute), key)
+            execute.assert_called_once()
+            assert isinstance(cursor, sqlite3.Cursor)
+            assert cursor.fetchone() == expected
 
 
 def test_sqlalchemy_binding_preserves_mapping_and_split_query_comments(snapshot_factory, tmp_path):
@@ -195,15 +242,27 @@ def test_sqlalchemy_binding_preserves_mapping_and_split_query_comments(snapshot_
             [
                 {"label": "O'Neil", "digest": digest("normal value"), "result": "matched"},
                 {"label": "Ordinary", "digest": digest("normal value"), "result": "second"},
+                {"label": "Málaga", "digest": digest("normal value"), "result": "third"},
             ],
         )
         with Session(bind=connection) as session:
-            result = lookup(SimpleNamespace(key="O'Neil", secondary="normal value"), session)
-            assert dict(result) == {"result": "matched"}
-            assert dict(
-                lookup(SimpleNamespace(key="Ordinary", secondary="normal value"), session)
-            ) == {"result": "second"}
-            assert lookup(SimpleNamespace(key="O'Neil", secondary="other value"), session) is None
+            for key, secondary, expected in (
+                ("O'Neil", "normal value", {"result": "matched"}),
+                ("Ordinary", "normal value", {"result": "second"}),
+                ("Málaga", "normal value", {"result": "third"}),
+                ("O'Neil", "other value", None),
+                ("missing", "normal value", None),
+            ):
+                execute = _binding_template(
+                    session.execute,
+                    SQLALCHEMY_LOOKUP,
+                    {"mars_value_1": key, "mars_value_2": digest(secondary)},
+                )
+                result = lookup(
+                    SimpleNamespace(key=key, secondary=secondary), SimpleNamespace(execute=execute)
+                )
+                execute.assert_called_once()
+                assert (dict(result) if result is not None else None) == expected
 
 
 @pytest.mark.parametrize(
