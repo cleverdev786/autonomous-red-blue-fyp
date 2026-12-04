@@ -435,7 +435,7 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 ## Phase 2 — First vertical slice
 
 ### B14 — Immutable snapshot and isolated workspace
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B13,B07. B07 requires full owner signoff. **Reference:** architecture.md; security-design.md.
 
@@ -447,10 +447,28 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** services/blue/source_snapshot.py, infrastructure/blue/candidate_executor.py.
 
-**Evidence:** pending.
+**Authorization.** The owner authorized B14 implementation on 2026-12-03 and disposable Docker isolation verification within the qualified local lab on 2026-12-04.
+
+**Offline evidence:** The snapshot importer validates the commit and tree, hashes the 15 B04-qualified files in a canonical manifest, checks Git index entries and working-copy bytes, and invokes the runtime observer before and after import to compare with the protected baseline identity. The workspace gateway verifies the staged copy before returning a read-only source mount. The 21 focused cases covered missing or drifting identity, source mismatch, unsafe paths, dirty source, workspace recreation and revocation. In a disposable checkout at `5d9c5d4`, all 15 source files matched the published B04 manifest and the workspace copy. Build, image and container identities were simulated. The new source manifest SHA-256 was `ac7a3d407ebb8917295d5e38a3878c4441917f6dce450d560d0b81a77919721f`. The offline suite passed with 541 tests and 3 live lab skips. Ruff lint, Ruff format and `git diff --check` passed.
+
+**Protected baseline and runtime verification (2026-12-04).** The Blue gateway stores immutable baseline records under a private control-plane root, scoped to the authorization and confirmation IDs. It checks the exact container, B07 image and build profile, startup time, qualified command and isolation settings before and after source import. It verifies the source manifest from both the protected host staging path and the mount visible inside the container. Existing Red registry fingerprints still require fresh authorized confirmation.
+
+**Authorized Docker evidence.** Docker Engine 29.7.2 ran the pinned B07 target image with the 15 files from `5d9c5d4`. The exact Store workload initialized and passed the benign health handler in-process. The observer rejected a wrong workload, a stopped runtime, source drift and a host path replacement that left the old mount visible inside the container. Two disposable workspaces each matched the B04 file hashes, denied writes to source and started with fresh writable runtime state. The process had UID/GID 10001, zero effective capabilities, no-new-privileges, seccomp and loopback-only networking. The before-and-after Red project inventories and MARS refs matched, the disposable checkout was clean, and no B14 containers remained.
+
+```sh
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  env MARS_RUN_BLUE_B14_ISOLATION=1 .venv/bin/python -m pytest -q \
+  tests/test_blue_baseline_gateway.py tests/test_blue_source_snapshot.py
+```
+
+**Regression evidence.** The focused run passed 26 tests including the Docker case. The offline suite passed 545 tests and skipped four opt-in lab cases. Ruff lint, Ruff format and `git diff --check` passed. The two-axis review identified and verified the runtime command and mount checks.
+
+**Test count reconciliation.** The B13 checkpoint `a32b326` and B14 starting commit `20889f5` collected the same 523 test IDs under the isolated wrapper, with no added or removed IDs. The initial 21 B14 cases brought collection to 544, yielding 541 passes and three opt-in skips. The 542-pass entry under B13 could not be reproduced from that checkout. The continuation added four offline cases and one opt-in Docker case.
+
+**Carry-forward.** Historical findings without a protected binding remain pending fresh authorized confirmation. The Docker evidence covers B14 provenance, benign startup and isolation. Candidate acceptance remains under the later mandatory gates.
 
 ### B15 — Independent root-cause analysis
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B14. **Reference:** architecture.md; remediation-policy.md.
 
@@ -462,10 +480,14 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** agents/blue/code_analysis.py, infrastructure/blue/analysis_adapter.py.
 
-**Evidence:** pending.
+**Authorization and implementation (2026-12-04).** The owner authorized B15. The read-only role resolves opaque finding IDs through a trusted, scoped confirmed-evidence reader and checks the finding ID, scope, status and exact B14 baseline before scanning. It rechecks authorization before releasing results. The AST adapter receives only verified snapshot bytes and matches the B03 SQLite form behind a static route-to-helper call. Results include the file digest, function and line range, with receipt and confirmation references grouped only when they resolve to the same site. Unsupported or ambiguous findings remain unresolved with manual-review guidance.
+
+**Verification.** The 23 B15 cases cover both B03 SQL variations, alternate locations, distinct and shared root causes, bound-query and unsupported controls, competing routes and bindings, ground-truth exclusion, source limits, mismatched evidence and revoked authorization. The focused B14–B15 run passed 48 tests with one opt-in skip. The full offline suite passed 568 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed. The standards and specification review verified the opaque evidence lookup and fail-closed route selection.
+
+**Remaining limitation.** Using simulated confirmed evidence, a separate offline check scanned all 15 files from the pinned B04 Store revision and matched the published source manifest. Its SQLAlchemy route stayed unresolved and produced no remediation site. That route falls outside the approved B03 SQLite form. Legacy Red findings still need fresh authorized confirmation before analysis.
 
 ### B16 — Candidate scope validator and branch workspace
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B14. **Reference:** remediation-policy.md; security-design.md.
 
@@ -477,7 +499,15 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** services/blue/candidate_repository.py, orchestrator/blue_policy.py.
 
-**Evidence:** pending.
+**Authorization and implementation (2026-12-04).** The owner authorized B16. The gateway creates a target-only Git baseline from the verified B14 snapshot and allocates each attempt a branch with an expected-old ref transaction. The baseline identity and target-only commit and tree travel with the validated draft. Disposable workspaces contain source files without Git metadata. The gateway constructs the staged tree in a private temporary index and object directory, verifies the full tree and diff, and leaves the candidate branch at its baseline.
+
+**Scope.** Each attempt has an exact application-file grant. New Python tests require an exact grant under `generated_tests/test_*.py` and explicit staging. The validator rejects untracked or missing entries, changes to protected or unauthorized files, links, binary changes, mode changes, and stale or symbolic refs. It enforces the authorized ceilings up to three application files, two generated tests, 150 inserted lines, 150 deleted lines and a 32 KiB diff.
+
+**Verification.** The 28 B16 tests cover isolated branches, unchanged baseline and origin refs, adversarial tree changes, hard ceilings, wrong baselines, revoked authorization and rejection of a foreign Git store. The B14–B16 focused run passed 76 tests with one opt-in Docker skip. The full offline suite passed 596 tests with four opt-in lab skips. Ruff lint, Ruff format, and `git diff --check` passed. A separate check used all 15 files from the pinned B04 revision and a simulated runtime identity and grant. It validated an inert draft in a temporary Git store and confirmed the source checkout and origin refs stayed unchanged.
+
+**Remaining deployment verification.** The gateway authorizes the exact private store root. B16 verified this boundary with temporary roots. Binding the deployed root to qualified managed Docker storage remains unverified.
+
+**Blocker for the first actual remediation.** The Store's SQLAlchemy route remains unresolved because it falls outside B15's approved B03 SQLite form. Qualifying that route for automated remediation requires separate owner approval to expand localization scope.
 
 > Checkpoint after B16: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
