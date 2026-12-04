@@ -590,6 +590,18 @@ The two observation containers started with empty runtime state. Before and afte
 
 **Evidence:** pending.
 
+#### B19 offline sequencing exception
+
+The owner approved this sequencing exception on 2026-12-04. Before B18 closes, separate implementation authorization may cover offline report construction, evidence identity comparisons and fail-closed gate handling with inert fixtures. Focused tests must cover missing or mismatched evidence, timeouts and fake pass signals. Failed, inconclusive, blocked and cancelled outcomes remain distinct and ineligible. Generated-test output has no verdict authority.
+
+Fixture results stay outside the operational report store and satisfy zero candidate gates. Live replay, Docker, target or candidate execution, runtime integration, operational persistence and UI wiring remain outside this exception. B18, G8 and B19 remain open. B19 completion still depends on B18 closure and full B19 acceptance. Downstream dependencies and existing authorization requirements still apply.
+
+**Offline progress (2026-12-04).** The [fixture report builder](../../verification/blue_verification.py) binds inert observations to the baseline identity, candidate branch and trees, patch digest and generated-test digests. It reports a distinct `fixture_pass` outcome and always leaves the fixture report ineligible. The [focused tests](../../tests/test_blue_verification.py) cover exact binding, absent and duplicate evidence, timeouts, fake passes, and the eight required functional check IDs.
+
+**Offline verification.** The isolated wrapper passed 23 focused tests and the full offline suite passed 690 tests with four opt-in Docker or live tests skipped. The full run used the provisioned B07 LibCST environment. Ruff lint, format checks for the new Python files and `git diff --check` passed. Independent review flagged the generic pass label, which was replaced by `fixture_pass` and verified in a follow-up.
+
+**Remaining acceptance.** B18 still needs actual-candidate isolation and independent G8 evidence. B19 still needs separately authorized operational verification and a protected report with all G1–G12 passed on the exact actual candidate, including independent G6–G9 evidence and all eight legitimate checks. The operational report and UI checks remain pending.
+
 > Checkpoint after B19: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ### B20 — Explainable risk policy

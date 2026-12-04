@@ -8,7 +8,7 @@ Copy the additive `tasks/blue-team/` folder and `tasks/post-blue-improvements.md
 
 ## Current handoff
 
-The owner [signed off B07](blue-team/qualification-results.md#final-signoff) on 2026-12-03. Phase 0 is complete. B10–B13 are complete under the [offline foundation exception](blue-team/todo.md#offline-foundation-sequencing-exception), which limited those tasks to fixture-only work. B14 is next in checklist order. B14 and B30 each require separate task authorization. Actual candidate acceptance remains at B18–B19 under all G1–G12.
+The owner [signed off B07](blue-team/qualification-results.md#final-signoff) on 2026-12-03. Phase 0 is complete. B10–B13 are complete under the [offline foundation exception](blue-team/todo.md#offline-foundation-sequencing-exception), and B14–B17 are complete. The approved [B19 offline sequencing exception](blue-team/todo.md#b19-offline-sequencing-exception) allows separately authorized fixture-only report work before B18 closes. B18, G8 and B19 remain open. Actual candidate acceptance still requires all G1–G12, and B30 requires separate authorization.
 
 Authorize each remaining task explicitly, with separate permission for live local tests, Docker, package provisioning or data operations when needed. If Codex finds a blocker, require a minimal proposal, evidence, impact on Red, and owner approval before altering existing behavior. For each authorized coding task use TDD and focused code review. Preserve the working tree and existing evidence, and check off tasks only when their acceptance evidence exists.
 
