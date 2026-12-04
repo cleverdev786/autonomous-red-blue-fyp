@@ -1,4 +1,4 @@
-"""Read-only AST scanner limited to the B03-qualified SQLite source form."""
+"""Read-only AST scanner for qualified SQLite and Store SQLAlchemy forms."""
 
 import ast
 import re
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from agents.blue.contracts import SourceSite
+from infrastructure.blue.sqlalchemy_localization import ParsedModule, scan_mounted_sqlalchemy
 from services.blue.source_snapshot import SourceBlob
 
 _MAX_FILE_BYTES = 128 * 1024
@@ -22,7 +23,8 @@ class SourceUnscannable(ValueError):
 @dataclass(frozen=True, slots=True)
 class RouteMatch:
     site: SourceSite | None = None
-    input_name: str | None = None
+    inputs: tuple[str, ...] = ()
+    sqlalchemy: bool = False
 
 
 def _names_bound(node: ast.AST) -> tuple[str, ...]:
@@ -194,7 +196,7 @@ def _route_site(
         ):
             site = _sqlite_site(helpers[helper_name], blob)
             if site is not None:
-                return RouteMatch(site, input_name)
+                return RouteMatch(site, (input_name,))
     return RouteMatch()
 
 
@@ -203,6 +205,7 @@ def scan_routes(
 ) -> dict[tuple[str, str], list[RouteMatch]]:
     """Scan verified source bytes. The adapter receives neither paths to open nor evidence."""
     matches: dict[tuple[str, str], list[RouteMatch]] = {route: [] for route in routes}
+    modules = {}
     for blob in blobs:
         if len(blob.content) > _MAX_FILE_BYTES:
             raise SourceUnscannable()
@@ -212,6 +215,7 @@ def scan_routes(
             raise SourceUnscannable() from exc
         nodes = tuple(ast.walk(module))
         bindings = Counter(bound for node in nodes for bound in _names_bound(node))
+        modules[blob.path] = ParsedModule(blob, module, bindings)
         receivers = _framework_receivers(module, nodes, bindings) if not bindings["str"] else set()
         imports_sqlite = (
             any(
@@ -252,4 +256,10 @@ def scan_routes(
                         matches[key].append(
                             _route_site(node, helpers, blob) if qualified else RouteMatch()
                         )
+    try:
+        mounted = scan_mounted_sqlalchemy(modules, routes)
+    except RecursionError as exc:
+        raise SourceUnscannable() from exc
+    for key, site, inputs in mounted:
+        matches[key].append(RouteMatch(site, inputs, sqlalchemy=True))
     return matches

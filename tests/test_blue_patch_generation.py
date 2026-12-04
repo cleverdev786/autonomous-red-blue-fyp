@@ -1,0 +1,324 @@
+import ast
+import sqlite3
+import subprocess
+from contextlib import closing
+from hashlib import sha256
+from pathlib import Path
+from types import CodeType, FunctionType, SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import Session
+
+from agents.blue.contracts import SourceSite
+from agents.blue.patch_generation import generate_candidate
+from orchestrator.blue_policy import CandidateDenied, CandidateScope
+from services.blue.candidate_repository import CandidateRepository
+from tests.test_blue_code_analysis import (
+    _analyze,
+    _request,
+    _route_source,
+    _sqlalchemy_sources,
+    pinned_store_snapshot,
+)
+from tests.test_blue_code_analysis import snapshot_factory as snapshot_factory  # noqa: PLC0414
+from tests.test_blue_source_snapshot import APP
+from tests.test_blue_source_snapshot import baseline as baseline  # noqa: PLC0414
+
+pytest.importorskip("libcst")
+
+
+def _generate(snapshot, prepared, site, repository, scope):
+    request, findings = prepared
+    confirmed = {item.finding_id: item for item in findings}
+    return generate_candidate(
+        snapshot,
+        request,
+        site,
+        repository,
+        scope,
+        read_confirmed=lambda _scope, finding_id: confirmed.get(finding_id),
+        authorize_analysis=lambda *_: None,
+    )
+
+
+def _store(root, snapshot, request, site):
+    root.mkdir(mode=0o700)
+    repository = CandidateRepository(root, authorize=lambda *_: None)
+    scope = CandidateScope(
+        session_id=request.scope_id,
+        case_id=uuid4(),
+        attempt_id=uuid4(),
+        baseline=snapshot.identity,
+        application_paths=(site.path,),
+    )
+    return repository, scope
+
+
+def _read_draft(snapshot, draft, root):
+    path = root / draft.site.path
+    original = next(blob.content for blob in snapshot.files if blob.path == draft.site.path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(original)
+    subprocess.run(
+        ["git", "apply", "--no-index", "--whitespace=nowarn", "-"],
+        cwd=root,
+        env={"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"},
+        input=draft.delta.patch,
+        check=True,
+        timeout=10,
+    )
+    return path.read_bytes()
+
+
+def _fixture_callable(source, name, namespace):
+    function = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    )
+    function.decorator_list = []
+    module = ast.Module(body=[function], type_ignores=[])
+    # Compile one synthetic callable and leave module-level statements unexecuted.
+    compiled = compile(module, "<binding-fixture>", "exec")
+    code = next(item for item in compiled.co_consts if isinstance(item, CodeType))
+    return FunctionType(code, namespace)
+
+
+@pytest.mark.parametrize("sqlalchemy", [False, True])
+def test_generates_repeatable_scoped_binding_draft(snapshot_factory, tmp_path, sqlalchemy):
+    if sqlalchemy:
+        sources = _sqlalchemy_sources("models", "/items")
+        method, route, value = "POST", "/audit/items", "key"
+    else:
+        sources = {f"{APP}/database.py": _route_source()}
+        method, route, value = "GET", "/notes", "key"
+    snapshot = snapshot_factory(**sources)
+    prepared = _request(snapshot, ("confirmed", method, route, value))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+
+    draft = _generate(snapshot, prepared, cause.site, repository, scope)
+    repeated = _generate(snapshot, prepared, cause.site, repository, scope)
+
+    assert draft == repeated
+    assert draft.site == cause.site
+    assert draft.delta.paths == (cause.site.path,)
+    assert draft.delta.tree != draft.delta.base_tree
+    if sqlalchemy:
+        assert draft.strategy == "sqlalchemy-text-value-binding-v1"
+        assert b'{"mars_value_1": payload.key, "mars_value_2": secondary}' in draft.delta.patch
+        assert b"WHERE label = :mars_value_1 " in draft.delta.patch
+    else:
+        assert draft.strategy == "sqlite-value-binding-v1"
+        assert (
+            b'db.execute("SELECT payload FROM notes WHERE label = ?", (key,))' in draft.delta.patch
+        )
+    assert not any(
+        Path(path).name.startswith("blue-branch-") for path in (tmp_path / "store").iterdir()
+    )
+
+
+def test_sqlite_binding_preserves_cursor_and_matches_legitimate_values(snapshot_factory, tmp_path):
+    path = f"{APP}/database.py"
+    fixture = _route_source(function="find_note").replace(
+        "'{key}'\")", "'{key}'\")  # preserve trailing comment"
+    )
+    snapshot = snapshot_factory(**{path: fixture})
+    prepared = _request(snapshot, ("lookup", "GET", "/notes", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+    draft = _generate(snapshot, prepared, cause.site, repository, scope)
+    source = _read_draft(snapshot, draft, tmp_path / "readback")
+    assert b"# preserve trailing comment" in source
+    lookup = _fixture_callable(source, "find_note", {"sqlite3": sqlite3})
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE notes(label TEXT, payload TEXT)")
+        connection.executemany(
+            "INSERT INTO notes VALUES (?, ?)",
+            [
+                ("Ordinary", "second"),
+                ("O'Neil", "first"),
+            ],
+        )
+        cursor = lookup(connection, "O'Neil")
+        assert isinstance(cursor, sqlite3.Cursor)
+        assert cursor.fetchone() == ("first",)
+        assert lookup(connection, "Ordinary").fetchone() == ("second",)
+        assert lookup(connection, "missing").fetchone() is None
+
+
+def test_sqlalchemy_binding_preserves_mapping_and_split_query_comments(snapshot_factory, tmp_path):
+    path = f"{APP}/scenario_routes.py"
+    sources = _sqlalchemy_sources()
+    before = sources[path].index('            "SELECT')
+    end = sources[path].index("        )", before)
+    sources[path] = (
+        sources[path][:before]
+        + """            "SELECT result FROM samples "
+            "WHERE label = '"  # retain split literal note
+            f"{payload.key}"
+            "' AND digest = '"
+            f"{secondary}"
+            "' LIMIT 1"
+"""
+        + sources[path][end:]
+    )
+    snapshot = snapshot_factory(**sources)
+    prepared = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+    draft = _generate(snapshot, prepared, cause.site, repository, scope)
+    source = _read_draft(snapshot, draft, tmp_path / "readback")
+    assert b"# retain split literal note" in source
+
+    def digest(value):
+        return sha256(b"qualification" + value.encode()).hexdigest()
+
+    lookup = _fixture_callable(
+        source,
+        "lookup",
+        {
+            "Inputs": SimpleNamespace,
+            "Session": Session,
+            "Depends": lambda _: None,
+            "get_session": None,
+            "text": text,
+            "hash_demo_password": digest,
+        },
+    )
+    with closing(create_engine("sqlite://").connect()) as connection:
+        connection.execute(text("CREATE TABLE samples(label TEXT, digest TEXT, result TEXT)"))
+        connection.execute(
+            text("INSERT INTO samples VALUES (:label, :digest, :result)"),
+            [
+                {"label": "O'Neil", "digest": digest("normal value"), "result": "matched"},
+                {"label": "Ordinary", "digest": digest("normal value"), "result": "second"},
+            ],
+        )
+        with Session(bind=connection) as session:
+            result = lookup(SimpleNamespace(key="O'Neil", secondary="normal value"), session)
+            assert dict(result) == {"result": "matched"}
+            assert dict(
+                lookup(SimpleNamespace(key="Ordinary", secondary="normal value"), session)
+            ) == {"result": "second"}
+            assert lookup(SimpleNamespace(key="O'Neil", secondary="other value"), session) is None
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "already_bound",
+        "ambiguous",
+        "stale_site",
+        "query_reused",
+        "query_reflected",
+        "query_frame",
+        "wrong_scope",
+    ],
+)
+def test_ineligible_draft_creates_no_candidate_workspace(snapshot_factory, tmp_path, kind):
+    sources = _sqlalchemy_sources()
+    path = f"{APP}/scenario_routes.py"
+    if kind == "already_bound":
+        sources[path] = sources[path].replace("text(statement)", "text(statement).bindparams()")
+    elif kind == "ambiguous":
+        sources[path] = sources[path].replace(
+            "    return router",
+            "    @router.post('/lookup')\n    def duplicate():\n        return None\n    return router",
+        )
+    elif kind == "query_reused":
+        sources[path] = sources[path].replace("return row", "return row, statement")
+    elif kind == "query_reflected":
+        sources[path] = sources[path].replace("return row", "return row, locals()['statement']")
+    elif kind == "query_frame":
+        sources[path] = sources[path].replace(
+            "return row", "return row, inspect.currentframe().f_locals['statement']"
+        )
+    snapshot = snapshot_factory(**sources)
+    prepared = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    report = _analyze(snapshot, prepared, authorize=lambda *_: None)
+    if report.root_causes:
+        [cause] = report.root_causes
+        site = cause.site
+    else:
+        site = SourceSite(
+            path=path,
+            function="lookup",
+            start_line=12,
+            end_line=18,
+            file_sha256=sha256(sources[path].encode()).hexdigest(),
+        )
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], site)
+    expected = "remediation_site_unresolved"
+    if kind == "stale_site":
+        site = site.model_copy(update={"file_sha256": "0" * 64})
+    elif kind in {"query_reused", "query_reflected", "query_frame"}:
+        expected = "remediation_query_escapes_site"
+    elif kind == "wrong_scope":
+        scope = scope.model_copy(update={"session_id": uuid4()})
+        expected = "remediation_scope_mismatch"
+    with pytest.raises(CandidateDenied, match=expected):
+        _generate(snapshot, prepared, site, repository, scope)
+    assert not list((tmp_path / "store").iterdir())
+
+
+def test_pinned_store_draft_edits_only_query_and_bound_execution(tmp_path):
+    snapshot = pinned_store_snapshot()
+    prepared = _request(snapshot, ("lookup", "POST", "/scenarios/sql-injection/login", "username"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+    draft = _generate(snapshot, prepared, cause.site, repository, scope)
+    rewritten = _read_draft(snapshot, draft, tmp_path / "readback")
+    original = next(blob.content for blob in snapshot.files if blob.path == cause.site.path)
+    assert (
+        rewritten.splitlines()[: cause.site.start_line - 1]
+        == original.splitlines()[: cause.site.start_line - 1]
+    )
+    assert (
+        rewritten.splitlines()[cause.site.end_line :]
+        == original.splitlines()[cause.site.end_line :]
+    )
+    assert draft.delta.paths == (cause.site.path,)
+    assert (draft.delta.insertions, draft.delta.deletions) == (3, 3)
+    assert b'{"mars_value_1": payload.username, "mars_value_2": password_hash}' in rewritten
+
+
+def test_supports_inline_sqlite_helper_without_reformatting(snapshot_factory, tmp_path):
+    path = f"{APP}/database.py"
+    snapshot = snapshot_factory(
+        **{path: _route_source().replace("key):\n    return db.execute", "key): return db.execute")}
+    )
+    prepared = _request(snapshot, ("lookup", "GET", "/notes", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+    draft = _generate(snapshot, prepared, cause.site, repository, scope)
+    rewritten = _read_draft(snapshot, draft, tmp_path / "readback")
+    assert b"key): return db.execute(" in rewritten
+    assert (draft.delta.insertions, draft.delta.deletions) == (1, 1)
+
+
+def test_scoped_writer_rejects_replaced_worktree_entry(snapshot_factory, tmp_path):
+    path = f"{APP}/database.py"
+    snapshot = snapshot_factory(**{path: _route_source()})
+    prepared = _request(snapshot, ("lookup", "GET", "/notes", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    root = tmp_path / "store"
+    _, scope = _store(root, snapshot, prepared[0], cause.site)
+    external = tmp_path / "protected.py"
+    external.write_bytes(b"# protected fixture\n")
+
+    def authorize(operation, _scope, storage):
+        branches = list(storage.glob("blue-branch-*"))
+        if operation == "stage_source_edit" and branches:
+            [branch] = branches
+            source = branch / "source" / path
+            source.unlink()
+            source.symlink_to(external)
+
+    repository = CandidateRepository(root, authorize=authorize)
+    with pytest.raises(CandidateDenied, match="candidate_edit_source_unavailable"):
+        _generate(snapshot, prepared, cause.site, repository, scope)
+    assert external.read_bytes() == b"# protected fixture\n"
+    assert not list(root.glob("blue-branch-*"))

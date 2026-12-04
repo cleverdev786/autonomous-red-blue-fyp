@@ -484,7 +484,11 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Verification.** The 23 B15 cases cover both B03 SQL variations, alternate locations, distinct and shared root causes, bound-query and unsupported controls, competing routes and bindings, ground-truth exclusion, source limits, mismatched evidence and revoked authorization. The focused B14–B15 run passed 48 tests with one opt-in skip. The full offline suite passed 568 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed. The standards and specification review verified the opaque evidence lookup and fail-closed route selection.
 
-**Remaining limitation.** Using simulated confirmed evidence, a separate offline check scanned all 15 files from the pinned B04 Store revision and matched the published source manifest. Its SQLAlchemy route stayed unresolved and produced no remediation site. That route falls outside the approved B03 SQLite form. Legacy Red findings still need fresh authorized confirmation before analysis.
+**Initial limitation.** The original B03 SQLite-only scanner left the Store's SQLAlchemy route unresolved. Legacy Red findings still need fresh authorized confirmation before analysis.
+
+**Bounded extension (2026-12-04).** The owner authorized AST localization of the Store's SQLAlchemy lookup. The scanner corroborates the static router mount, session dependency, typed inputs, textual query and execution site. Ambiguous or unsupported variants stay unresolved. All 48 B15 tests passed, including 25 added qualification cases. The pinned-source check located the Store site at lines 46–53 using simulated confirmed evidence and matched the B14 manifest. [Qualification evidence and reproduction](qualification-results.md#b15-store-sqlalchemy-localization-extension)
+
+**Extension regression.** The full offline suite passed 621 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed.
 
 ### B16 — Candidate scope validator and branch workspace
 - [x] **Complete**
@@ -507,12 +511,12 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Remaining deployment verification.** The gateway authorizes the exact private store root. B16 verified this boundary with temporary roots. Binding the deployed root to qualified managed Docker storage remains unverified.
 
-**Blocker for the first actual remediation.** The Store's SQLAlchemy route remains unresolved because it falls outside B15's approved B03 SQLite form. Qualifying that route for automated remediation requires separate owner approval to expand localization scope.
+**Carry-forward for the first actual remediation.** The bounded B15 extension resolved the Store SQLAlchemy localization blocker offline. The SQLAlchemy result carries no selected remediation strategy. Transformation and actual candidate verification remain at their respective checklist stages.
 
 > Checkpoint after B16: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ### B17 — First qualified remediation strategy
-- [ ] **Complete**
+- [x] **Complete**
 
 **Depends on:** B15,B16. **Reference:** remediation-policy.md.
 
@@ -524,7 +528,22 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Likely areas:** agents/blue/patch_generation.py, strategy tests.
 
-**Evidence:** pending.
+**Authorization and implementation (2026-12-04).** The owner authorized the first SQL remediation strategy. Before proposing an edit, the generator rechecks protected confirmed evidence and the exact B14 snapshot through B15. The LibCST strategies use positional value binding for the qualified SQLite helper and named value binding for the qualified Store SQLAlchemy lookup. The route, hash computation, cursor and result handling stay in place. The generator uses B16 to authorize and validate the single-file draft in a disposable workspace. It refuses stale or ambiguous sites, unsupported SQL layouts, and query variables whose changed text may be observed through direct reuse or recognized reflective access.
+
+**Focused evidence.** Fourteen B17 cases passed with the approved LibCST 1.9.0 environment. They covered deterministic repeat generation, comment and layout preservation, normal SQLite cursor and SQLAlchemy mapping behavior with ordinary values, an apostrophe and misses, unsupported patterns, stale and wrong scope, and a replaced workspace entry. The pinned `5d9c5d4` draft, with simulated confirmed evidence, changed three lines in `scenario_routes.py`. The rest of the file matched the baseline. Patch SHA-256 `37c83c3297155fe844916915b008561439dbccb89c90f0b73c729d5d650e1823`, staged tree `c9bf3b594868395fe68d4319f1ff402f4a430306`. Repeating the draft produced the same patch and tree.
+
+**Regression and review.** The full offline suite passed 635 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed. The standards and specification review identified observable query locals as a behavior risk. The strategy rejects direct query reuse and the local and frame inspection cases covered by the regression tests.
+
+**Reproduction.** Use the [B07 provisioned tooling](qualification-results.md#provisioned-bundle-and-evidence) and the existing isolated wrapper. Set `MARS_B07_TOOLS_PYTHON` to the qualified tooling interpreter for the focused run.
+
+```sh
+b17_tool_packages=$("$MARS_B07_TOOLS_PYTHON" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  env PYTHONPATH="$b17_tool_packages" .venv/bin/python -m pytest -q \
+  tests/test_blue_patch_generation.py
+```
+
+**Carry-forward.** The project development virtual environment lacks LibCST. B17 verification used the already provisioned tool environment. The pinned Store draft is offline evidence with simulated confirmation. Evidence-derived generated tests and actual candidate verification remain at B18–B19.
 
 ### B18 — Evidence-derived generated security test
 - [ ] **Complete**

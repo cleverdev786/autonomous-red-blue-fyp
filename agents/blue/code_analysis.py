@@ -57,7 +57,7 @@ def analyze_source(
         matches = {}
         scan_failed = True
 
-    grouped: dict[SourceSite, list[FindingEvidence]] = defaultdict(list)
+    grouped: dict[tuple[SourceSite, bool], list[FindingEvidence]] = defaultdict(list)
     unresolved = []
     for finding in findings:
         evidence = FindingEvidence(
@@ -92,12 +92,12 @@ def analyze_source(
                 guidance = (
                     "Review the database driver, route binding and SQL construction manually."
                 )
-            elif candidates[0].input_name != finding.route.input_name:
+            elif finding.route.input_name not in candidates[0].inputs:
                 reason = "route_input_mismatch"
                 guidance = "Establish whether the confirmed input reaches the query value."
             else:
                 site = candidates[0].site
-                grouped[site].append(evidence)
+                grouped[(site, candidates[0].sqlalchemy)].append(evidence)
                 continue
         unresolved.append(UnresolvedFinding(evidence=evidence, reason=reason, guidance=guidance))
 
@@ -113,8 +113,19 @@ def analyze_source(
         reason="manual_review_required" if unresolved else "localized",
         scanned_files=len(snapshot.files) if routes and not scan_failed else 0,
         root_causes=tuple(
-            RootCause(site=site, evidence=tuple(grouped[site]))
-            for site in sorted(grouped, key=lambda item: (item.path, item.start_line))
+            RootCause(
+                site=site,
+                evidence=tuple(grouped[(site, sqlalchemy)]),
+                cause=(
+                    "sqlalchemy_text_interpolates_input"
+                    if sqlalchemy
+                    else "sqlite_query_interpolates_input"
+                ),
+                strategy=None if sqlalchemy else "sqlite-value-binding-v1",
+            )
+            for site, sqlalchemy in sorted(
+                grouped, key=lambda item: (item[0].path, item[0].start_line)
+            )
         ),
         unresolved=tuple(unresolved),
     )

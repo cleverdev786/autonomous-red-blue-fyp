@@ -1,6 +1,7 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from subprocess import CalledProcessError, check_output
 from uuid import uuid4
 
 import pytest
@@ -9,12 +10,13 @@ from agents.blue.code_analysis import analyze_source
 from agents.blue.contracts import AnalysisRequest, ConfirmedRouteFinding, Route
 from schemas.common import VulnerabilityClass
 from services.blue.source_snapshot import (
+    BaselineIdentity,
     SnapshotBlocked,
     SourceBlob,
     SourceSnapshot,
     import_source_snapshot,
 )
-from tests.test_blue_source_snapshot import APP
+from tests.test_blue_source_snapshot import APP, SOURCE
 from tests.test_blue_source_snapshot import baseline as baseline  # noqa: PLC0414
 
 
@@ -291,3 +293,257 @@ def test_dynamic_dispatch_or_ambiguous_bindings_cannot_authorize_a_location(
     )
     assert not report.root_causes
     assert report.unresolved[0].reason == "unsupported_sql_form"
+
+
+def _sqlalchemy_sources(router_file="scenario_routes", route="/lookup"):
+    return {
+        f"{APP}/main.py": f"""from fastapi import FastAPI
+from sqlalchemy import create_engine
+from .{router_file} import make_routes
+from .database import factory_for
+
+def make_app():
+    app = FastAPI()
+    engine = create_engine("sqlite://")
+    session_factory = factory_for(engine)
+    def dependency():
+        connection = session_factory()
+        try:
+            yield connection
+        finally:
+            connection.close()
+    app.include_router(make_routes(get_session=dependency))
+    return app
+
+app = make_app()
+""",
+        f"{APP}/database.py": """from sqlalchemy.orm import sessionmaker
+
+def factory_for(engine):
+    return sessionmaker(bind=engine)
+""",
+        f"{APP}/api_schemas.py": """from pydantic import BaseModel
+
+class Inputs(BaseModel):
+    key: str
+    secondary: str
+""",
+        f"{APP}/security.py": """import hashlib
+_DEMO_NAMESPACE = b"qualification"
+
+def hash_demo_password(value: str) -> str:
+    return hashlib.sha256(_DEMO_NAMESPACE + value.encode("utf-8")).hexdigest()
+""",
+        f"{APP}/{router_file}.py": f"""from fastapi import APIRouter, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+from .api_schemas import Inputs
+from .security import hash_demo_password
+
+def make_routes(*, get_session):
+    router = APIRouter(prefix="/audit")
+    @router.post({route!r})
+    def lookup(payload: Inputs, database: Session = Depends(get_session)):
+        secondary = hash_demo_password(payload.secondary)
+        statement = (
+            "SELECT result FROM samples "
+            f"WHERE label = '{{payload.key}}' "
+            f"AND digest = '{{secondary}}' "
+            "LIMIT 1"
+        )
+        row = database.execute(text(statement)).mappings().first()
+        return row
+    return router
+""",
+    }
+
+
+@pytest.mark.parametrize(
+    ("router_file", "route"),
+    [
+        ("scenario_routes", "/lookup"),
+        ("models", "/other"),
+    ],
+)
+def test_localizes_mounted_sqlalchemy_lookup(snapshot_factory, router_file, route):
+    snapshot = snapshot_factory(**_sqlalchemy_sources(router_file, route))
+    path = "/audit" + route
+    report = _analyze(
+        snapshot,
+        _request(
+            snapshot,
+            ("first", "POST", path, "key"),
+            ("second", "POST", path, "secondary"),
+        ),
+        authorize=lambda *_: None,
+    )
+    assert report.status == "succeeded"
+    [cause] = report.root_causes
+    assert cause.site.path == f"{APP}/{router_file}.py"
+    assert (cause.site.function, cause.site.start_line, cause.site.end_line) == ("lookup", 12, 18)
+    assert cause.cause == "sqlalchemy_text_interpolates_input"
+    assert cause.strategy is None
+    assert [item.finding_id for item in cause.evidence] == ["first", "second"]
+
+
+@pytest.mark.parametrize(
+    ("module", "old", "replacement"),
+    [
+        ("scenario_routes", "text(statement)", "text(statement).bindparams()"),
+        ("scenario_routes", "WHERE label = '{payload.key}'", "WHERE label = :key"),
+        ("scenario_routes", "payload.key", "payload.unverified"),
+        ("scenario_routes", "database.execute", "other.execute"),
+        ("scenario_routes", 'prefix="/audit"', "prefix=settings.prefix"),
+        (
+            "scenario_routes",
+            "    return router",
+            "    router.mount('/lookup', other)\n    return router",
+        ),
+        (
+            "scenario_routes",
+            "    return router",
+            "    @router.post('/lookup')\n    def duplicate():\n        return None\n    return router",
+        ),
+        ("main", "    return app", "    app.mount('/audit', other)\n    return app"),
+        ("main", "    return app", "    app.include_router(second_router)\n    return app"),
+        ("main", "get_session=dependency", "get_session=unknown_provider"),
+        ("database", "sessionmaker(bind=engine)", "sessionmaker(bind=engine, class_=Unknown)"),
+        ("security", 'value.encode("utf-8")', "constant"),
+        ("api_schemas", "key: str", "key: str = Field(alias='external')"),
+        ("main", "FastAPI()", "FastAPI(dependencies=[custom_dependency])"),
+        (
+            "scenario_routes",
+            "@router.post('/lookup')",
+            "@router.post('/lookup', response_model=dynamic_response())",
+        ),
+        ("security", 'b"qualification"', "123"),
+        (
+            "main",
+            "    app.include_router",
+            "    if alternate:\n        return app\n    app.include_router",
+        ),
+        ("scenario_routes", "    return router", "    return router\n\ntext = replacement"),
+        (
+            "scenario_routes",
+            "    return router",
+            "    return router\n\nhash_demo_password = replacement",
+        ),
+        (
+            "scenario_routes",
+            "    return router",
+            "    def lookup():\n        return None\n    return router",
+        ),
+    ],
+)
+def test_sqlalchemy_variants_stay_unresolved(snapshot_factory, module, old, replacement):
+    sources = _sqlalchemy_sources()
+    path = f"{APP}/{module}.py"
+    assert old in sources[path]
+    sources[path] = sources[path].replace(old, replacement, 1)
+    snapshot = snapshot_factory(**sources)
+    report = _analyze(
+        snapshot,
+        _request(snapshot, ("f1", "POST", "/audit/lookup", "key")),
+        authorize=lambda *_: None,
+    )
+    assert report.status == "inconclusive"
+    assert not report.root_causes
+
+
+def test_sqlalchemy_evidence_must_name_a_qualified_input(snapshot_factory):
+    snapshot = snapshot_factory(**_sqlalchemy_sources())
+    report = _analyze(
+        snapshot,
+        _request(snapshot, ("f1", "POST", "/audit/lookup", "other")),
+        authorize=lambda *_: None,
+    )
+    assert report.unresolved[0].reason == "route_input_mismatch"
+    assert not report.root_causes
+
+
+def test_sqlalchemy_parameter_binding_remains_unresolved(snapshot_factory):
+    sources = _sqlalchemy_sources()
+    path = f"{APP}/scenario_routes.py"
+    start = sources[path].index("        statement = (")
+    end = sources[path].index("        return row", start)
+    sources[path] = (
+        sources[path][:start]
+        + """        statement = "SELECT result FROM samples WHERE label = :key AND digest = :digest LIMIT 1"
+        row = database.execute(
+            text(statement), {"key": payload.key, "digest": secondary}
+        ).mappings().first()
+"""
+        + sources[path][end:]
+    )
+    snapshot = snapshot_factory(**sources)
+    report = _analyze(
+        snapshot,
+        _request(snapshot, ("f1", "POST", "/audit/lookup", "key")),
+        authorize=lambda *_: None,
+    )
+    assert not report.root_causes
+    assert report.unresolved[0].reason == "unsupported_sql_form"
+
+
+def pinned_store_snapshot():
+    checkout = Path(__file__).resolve().parents[1]
+    revision = "5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f"
+
+    def git(*args):
+        return check_output(
+            ["git", "--no-replace-objects", "-C", str(checkout), *args],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+            },
+            timeout=10,
+        )
+
+    try:
+        tree = git("rev-parse", "--verify", f"{revision}^{{tree}}").decode().strip()
+    except CalledProcessError:
+        pytest.skip("requires the historical B04 revision in the local Git object store")
+    identity = BaselineIdentity(
+        "vulnerable-store",
+        revision,
+        tree,
+        "ac7a3d407ebb8917295d5e38a3878c4441917f6dce450d560d0b81a77919721f",
+        "a" * 64,
+        "sha256:" + "b" * 64,
+        "c" * 64,
+    )
+    return SourceSnapshot(
+        identity,
+        tuple(SourceBlob(path, git("show", f"{revision}:{path}")) for path in sorted(SOURCE)),
+        checkout,
+    )
+
+
+def test_sqlalchemy_localizes_pinned_store_source():
+    snapshot = pinned_store_snapshot()
+    route = "/scenarios/sql-injection/login"
+    report = _analyze(
+        snapshot,
+        _request(
+            snapshot,
+            ("pinned-1", "POST", route, "username"),
+            ("pinned-2", "POST", route, "password"),
+        ),
+        authorize=lambda *_: None,
+    )
+    assert report.status == "succeeded"
+    assert report.scanned_files == 15
+    [cause] = report.root_causes
+    assert (cause.site.path, cause.site.function, cause.site.start_line, cause.site.end_line) == (
+        f"{APP}/scenario_routes.py",
+        "vulnerable_login",
+        46,
+        53,
+    )
+    assert cause.site.file_sha256 == (
+        "f8675d5bed857138f49cdf717bd4c696aad7e4e42c5f14cd41b4623b140a6e5d"
+    )
+    assert cause.cause == "sqlalchemy_text_interpolates_input"
+    assert cause.strategy is None
+    assert len(cause.evidence) == 2

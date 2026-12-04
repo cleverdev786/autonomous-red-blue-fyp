@@ -76,4 +76,4 @@ class CandidateScope(BaseModel):
             raise CandidateDenied("candidate_diff_budget_exceeded")
 
 
-CandidateOperation = Literal["allocate_branch", "validate_delta"]
+CandidateOperation = Literal["allocate_branch", "stage_source_edit", "validate_delta"]

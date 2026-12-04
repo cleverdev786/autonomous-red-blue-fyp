@@ -58,6 +58,21 @@ The commands, identities, report hashes and exceptions remain in [todo.md](todo.
 - The selected CPython 3.12 Linux AMD64 lock has LibCST 1.9.0 and its required PyYAML 6.0.4 dependency. Both cached wheel hashes matched current non-yanked PyPI release metadata, OSV returned no matches for the two exact versions, and an offline pip dry-run with hash enforcement resolved exactly those two packages. No package was installed. Lock SHA-256 `b768a3afd5afa7eda58c3317d613300acaa5b080ed842a0e1cedc3e7470273b9`. [Selected tooling lock](qualification/tools-cp312-linux-amd64.lock) · [LibCST metadata](https://pypi.org/pypi/libcst/1.9.0/json) · [PyYAML metadata](https://pypi.org/pypi/PyYAML/6.0.4/json)
 - Omit Bandit, the Semgrep package closure, and separate code-search services from initial Blue provisioning. Keep Git CLI and SQLite in the trusted gateway. A Git wrapper library, external queue or second persistence engine has no measured qualification benefit at this checkpoint. CRS uses the single qualified image as an optional monitor. Existing Red tools and caches stay under the Red plan.
 
+### B15 Store SQLAlchemy localization extension
+
+**Owner-authorized on 2026-12-04.** This extends the B03 localization decision for one read-only Store shape. The AST must link the qualified Store entry point to a single static prefixed router mount, a yielded SQLAlchemy session from the sibling session factory, and the POST handler's typed request fields. The qualified query is a single textual SELECT with two scalar value interpolations and a fixed row limit. One value comes directly from the typed request and the second comes through the Store's deterministic fixture hash helper. The query must flow directly to the qualified SQLAlchemy text execution and result lookup. Symbols, paths and input names are resolved from the authorized source and confirmed route metadata. Parameterized queries, dynamic dispatch or prefixes, ambiguous registrations, shadowed imports, and unsupported input or query construction stay unresolved.
+
+**Offline qualification evidence.** The fixture suite exercised the accepted form in two source locations and verified grouping by the shared source site. Negative cases covered parameter binding, unknown inputs, rebound text and hash helpers, duplicate or altered registrations, unqualified session providers, and aliased request fields. The pinned-source test read the 15 authorized Git blobs from `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f` and checked the B14 manifest SHA-256 `ac7a3d407ebb8917295d5e38a3878c4441917f6dce450d560d0b81a77919721f`. With simulated confirmed route evidence it located `vulnerable_login` at lines 46–53 in `dummy_apps/vulnerable_store/app/scenario_routes.py`. The file SHA-256 was `f8675d5bed857138f49cdf717bd4c696aad7e4e42c5f14cd41b4623b140a6e5d`.
+
+The SQLAlchemy result has a source location and a cause, with no remediation strategy assigned. The qualification exercised static localization. It used simulated runtime and receipt identities. Historical Red evidence still requires fresh authorized confirmation and actual candidate acceptance remains governed by the mandatory gates.
+
+**Verification.** All 48 B15 tests passed. The full offline suite passed 621 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed. The standards and specification reviews covered route ambiguity, source scope and binding checks.
+
+```sh
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -m pytest -q tests/test_blue_code_analysis.py
+```
+
 ### Separate production target and verifier dependency gate
 
 The 30-wheel CPython 3.13 Linux AMD64 lock used in B04 and B05 is a historical Red/qualification input. Its SHA-256 is `3d84eb8eaa26e493ac8ef8394a064145f54d6d40cfd54e85dbdcea0764c30028`. The B07 OSV check found the following exact pins. PyPI lists non-yanked wheels for each fixed minimum. These were the starting points for the patched role locks below.

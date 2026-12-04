@@ -5,7 +5,7 @@ import os
 import stat
 import subprocess
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from fcntl import LOCK_EX, LOCK_NB, flock
 from hashlib import sha256
@@ -178,6 +178,35 @@ def _check_text(content: bytes) -> None:
         raise CandidateDenied("binary_candidate_change")
 
 
+def _write_source_edit(root: Path, path: str, original: bytes, replacement: bytes) -> None:
+    components = PurePosixPath(path).parts
+    try:
+        with ExitStack() as stack:
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            directory = os.open(root, flags)
+            stack.callback(os.close, directory)
+            for part in components[:-1]:
+                directory = os.open(part, flags, dir_fd=directory)
+                stack.callback(os.close, directory)
+            descriptor = os.open(
+                components[-1], os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+            with os.fdopen(descriptor, "r+b") as stream:
+                info = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o644
+                    or stream.read(len(original) + 1) != original
+                ):
+                    raise CandidateDenied("candidate_edit_source_mismatch")
+                stream.seek(0)
+                stream.write(replacement)
+                stream.truncate()
+    except OSError:
+        raise CandidateDenied("candidate_edit_source_unavailable") from None
+
+
 class CandidateRepository:
     """Gate candidate refs and draft trees beneath an externally provisioned private root."""
 
@@ -187,6 +216,28 @@ class CandidateRepository:
         self._root = root
         self._repository = root / "target.git"
         self._authorize = authorize
+
+    def draft_source_edit(
+        self,
+        snapshot: SourceSnapshot,
+        scope: CandidateScope,
+        *,
+        path: str,
+        original_sha256: str,
+        replacement: bytes,
+    ) -> CandidateDelta:
+        """Apply one bounded edit to a fresh isolated branch workspace."""
+        scope.check_delta({path}, set())
+        original = next((blob.content for blob in snapshot.files if blob.path == path), None)
+        if original is None or sha256(original).hexdigest() != original_sha256:
+            raise CandidateDenied("candidate_edit_source_mismatch")
+        if type(replacement) is not bytes or len(replacement) > _TREE_LIMIT:
+            raise CandidateDenied("candidate_edit_size_exceeded")
+        self._authorize("stage_source_edit", scope, self._root)
+        with self.workspace(snapshot, scope) as workspace:
+            self._authorize("stage_source_edit", scope, self._root)
+            _write_source_edit(workspace.path, path, original, replacement)
+            return workspace.validate()
 
     def _check_root(self, snapshot: SourceSnapshot) -> None:
         try:

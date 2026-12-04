@@ -58,8 +58,10 @@ class SourceSite(_AnalysisModel):
 
 class RootCause(_AnalysisModel):
     site: SourceSite
-    strategy: Literal["sqlite-value-binding-v1"] = "sqlite-value-binding-v1"
-    cause: Literal["sqlite_query_interpolates_input"] = "sqlite_query_interpolates_input"
+    strategy: Literal["sqlite-value-binding-v1"] | None = "sqlite-value-binding-v1"
+    cause: Literal["sqlite_query_interpolates_input", "sqlalchemy_text_interpolates_input"] = (
+        "sqlite_query_interpolates_input"
+    )
     evidence: tuple[FindingEvidence, ...]
 
 
