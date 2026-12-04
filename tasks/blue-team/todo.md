@@ -573,7 +573,11 @@ The two observation containers started with empty runtime state. Before and afte
   .venv/bin/python -B tasks/blue-team/qualification/b18_isolation.py --live
 ```
 
-**Open acceptance.** The live evidence covers the qualified benign Docker fixture configuration. Actual-candidate runtime isolation, qualified evidence-derived test generation and independent baseline-fail/candidate-pass evidence bound to the exact candidate (G8) remain outstanding. The Docker authorization covered disposable benign fixtures only.
+**Offline artifact slice (2026-12-04).** The SQLAlchemy strategy can stage one explicitly authorized benign driver-binding fixture with the source edit. The fixture has independently defined synthetic values and carries only a digest of the checked analysis. Repeating the draft with identical inputs produced the same bytes, tree and diff. A changed receipt changed the artifact digest, tree and diff. On the synthetic lookup, the fixture rejected the baseline call for missing separate bindings and accepted the candidate call. Negative checks covered swapped values, missing or mismatched confirmed evidence, absent path authority, revoked staging authority, a linked path and substituted artifact bytes.
+
+**Offline verification.** The isolated wrapper with the provisioned B07 LibCST passed 183 focused and regression tests. One opt-in B14 Docker case was skipped. Ruff lint and formatting and `git diff --check` passed.
+
+**Open acceptance.** The generated artifact checks benign fixture behavior. Qualified evidence-derived test generation, actual-candidate runtime isolation, and independent baseline-fail/candidate-pass evidence bound to the exact candidate (G8) remain outstanding. The previous Docker authorization covered disposable benign fixtures only.
 
 ### B19 — Independent verification report slice
 - [ ] **Complete**

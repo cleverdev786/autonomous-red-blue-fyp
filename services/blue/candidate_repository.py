@@ -214,6 +214,26 @@ def _write_source_edit(root: Path, path: str, original: bytes, replacement: byte
         raise CandidateDenied("candidate_edit_source_unavailable") from None
 
 
+def _write_generated_test(root: Path, path: str, content: bytes) -> None:
+    parent, name = PurePosixPath(path).parts
+    try:
+        with ExitStack() as stack:
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            directory = os.open(root, flags)
+            stack.callback(os.close, directory)
+            os.mkdir(parent, dir_fd=directory)
+            generated = os.open(parent, flags, dir_fd=directory)
+            stack.callback(os.close, generated)
+            descriptor = os.open(
+                name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=generated
+            )
+            with os.fdopen(descriptor, "wb") as stream:
+                os.fchmod(stream.fileno(), 0o644)
+                stream.write(content)
+    except OSError:
+        raise CandidateDenied("generated_test_path_unavailable") from None
+
+
 class CandidateRepository:
     """Gate candidate refs and draft trees beneath an externally provisioned private root."""
 
@@ -232,19 +252,37 @@ class CandidateRepository:
         path: str,
         original_sha256: str,
         replacement: bytes,
+        generated_test: tuple[str, bytes] | None = None,
     ) -> CandidateDelta:
         """Apply one bounded edit to a fresh isolated branch workspace."""
-        scope.check_delta({path}, set())
+        staged_tests = ()
+        if generated_test is not None:
+            test_path, content = generated_test
+            staged_tests = (test_path,)
+            if type(content) is not bytes or not content or len(content) > scope.max_diff_bytes:
+                raise CandidateDenied("generated_test_size_invalid")
+            _check_text(content)
+        scope.check_delta({path}, set(staged_tests))
         original = next((blob.content for blob in snapshot.files if blob.path == path), None)
         if original is None or sha256(original).hexdigest() != original_sha256:
             raise CandidateDenied("candidate_edit_source_mismatch")
         if type(replacement) is not bytes or len(replacement) > _TREE_LIMIT:
             raise CandidateDenied("candidate_edit_size_exceeded")
         self._authorize("stage_source_edit", scope, self._root)
+        if generated_test is not None:
+            self._authorize("stage_generated_test", scope, self._root)
         with self.workspace(snapshot, scope) as workspace:
             self._authorize("stage_source_edit", scope, self._root)
             _write_source_edit(workspace.path, path, original, replacement)
-            return workspace.validate()
+            if generated_test is not None:
+                self._authorize("stage_generated_test", scope, self._root)
+                _write_generated_test(workspace.path, *generated_test)
+            delta = workspace.validate(staged_tests=staged_tests)
+            if generated_test is not None and delta.generated_tests != (
+                GeneratedTestDigest(test_path, sha256(content).hexdigest()),
+            ):
+                raise CandidateDenied("generated_test_identity_mismatch")
+            return delta
 
     def _check_root(self, snapshot: SourceSnapshot) -> None:
         try:

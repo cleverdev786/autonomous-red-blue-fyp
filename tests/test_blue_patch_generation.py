@@ -29,6 +29,7 @@ from tests.test_blue_source_snapshot import baseline as baseline  # noqa: PLC041
 
 pytest.importorskip("libcst")
 
+OFFLINE_REGRESSION_PATH = "generated_tests/test_sqlalchemy_binding.py"
 SQLITE_LOOKUP = "SELECT payload FROM notes WHERE label = ?"
 SQLALCHEMY_LOOKUP = (
     "SELECT result FROM samples WHERE label = :mars_value_1 AND digest = :mars_value_2 LIMIT 1"
@@ -69,7 +70,7 @@ def _binding_template(execute, expected_statement, expected_parameters):
     return Mock(side_effect=run)
 
 
-def _generate(snapshot, prepared, site, repository, scope):
+def _generate(snapshot, prepared, site, repository, scope, **options):
     request, findings = prepared
     confirmed = {item.finding_id: item for item in findings}
     return generate_candidate(
@@ -80,6 +81,7 @@ def _generate(snapshot, prepared, site, repository, scope):
         scope,
         read_confirmed=lambda _scope, finding_id: confirmed.get(finding_id),
         authorize_analysis=lambda *_: None,
+        **options,
     )
 
 
@@ -110,6 +112,127 @@ def _read_draft(snapshot, draft, root):
         timeout=10,
     )
     return path.read_bytes()
+
+
+def test_offline_sqlalchemy_regression_is_bound_to_the_draft(snapshot_factory, tmp_path):
+    sources = _sqlalchemy_sources("models", "/items")
+    snapshot = snapshot_factory(**sources)
+    prepared = _request(snapshot, ("confirmed", "POST", "/audit/items", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    repository, scope = _store(tmp_path / "store", snapshot, prepared[0], cause.site)
+    scope = scope.model_copy(update={"generated_paths": (OFFLINE_REGRESSION_PATH,)})
+
+    def generate(evidence):
+        return _generate(
+            snapshot, evidence, cause.site, repository, scope, include_offline_regression=True
+        )
+
+    draft = generate(prepared)
+    assert generate(prepared) == draft
+    readback = tmp_path / "readback"
+    candidate_source = _read_draft(snapshot, draft, readback)
+    artifact = (readback / OFFLINE_REGRESSION_PATH).read_bytes()
+    [binding] = draft.delta.generated_tests
+    assert binding.path == OFFLINE_REGRESSION_PATH
+    assert binding.sha256 == sha256(artifact).hexdigest()
+    assert b"confirmed" not in artifact and b"/audit/items" not in artifact
+
+    request, findings = prepared
+    changed = generate((request, [findings[0].model_copy(update={"receipt_id": "other"})]))
+    assert changed.delta.generated_tests != draft.delta.generated_tests
+    assert changed.delta.tree != draft.delta.tree
+    assert changed.delta.patch_sha256 != draft.delta.patch_sha256
+
+    check_binding = _fixture_callable(artifact, "check_binding", {})
+    parameters = {"mars_value_1": "B18 fixture label", "mars_value_2": "B18 fixture digest"}
+    check_binding(text(SQLALCHEMY_LOOKUP), parameters)
+    with pytest.raises(AssertionError):
+        check_binding(
+            text(SQLALCHEMY_LOOKUP),
+            {"mars_value_1": "B18 fixture digest", "mars_value_2": "B18 fixture label"},
+        )
+
+    def observe(statement, bindings=None):
+        check_binding(statement, bindings)
+        return SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: {"result": "ok"}))
+
+    fixture_globals = {
+        "Inputs": SimpleNamespace,
+        "Session": Session,
+        "Depends": lambda _: None,
+        "get_session": None,
+        "text": text,
+        "hash_demo_password": lambda _: "B18 fixture digest",
+    }
+    payload = SimpleNamespace(key="B18 fixture label", secondary="ordinary")
+    driver = SimpleNamespace(execute=observe)
+    baseline = _fixture_callable(sources[cause.site.path], "lookup", fixture_globals)
+    with pytest.raises(AssertionError, match="expected separate named values"):
+        baseline(payload, driver)
+    assert _fixture_callable(candidate_source, "lookup", fixture_globals)(payload, driver) == {
+        "result": "ok"
+    }
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("missing_evidence", "fresh_baseline_confirmation_required"),
+        ("wrong_scope", "analysis_evidence_binding_mismatch"),
+        ("missing_path", "unauthorized_candidate_change"),
+        ("revoked", "fixture_revoked"),
+        ("linked_path", "generated_test_path_unavailable"),
+        ("changed_bytes", "generated_test_identity_mismatch"),
+    ],
+)
+def test_offline_sqlalchemy_regression_denies_invalid_authority(
+    snapshot_factory, tmp_path, failure, reason
+):
+    snapshot = snapshot_factory(**_sqlalchemy_sources())
+    prepared = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    root = tmp_path / "store"
+    _, scope = _store(root, snapshot, prepared[0], cause.site)
+    if failure != "missing_path":
+        scope = scope.model_copy(update={"generated_paths": (OFFLINE_REGRESSION_PATH,)})
+    request, findings = prepared
+    if failure == "missing_evidence":
+        findings = ()
+    elif failure == "wrong_scope":
+        findings = (findings[0].model_copy(update={"scope_id": uuid4()}),)
+    protected = tmp_path / "protected"
+    protected.mkdir()
+    protected_file = protected / Path(OFFLINE_REGRESSION_PATH).name
+    protected_file.write_bytes(b"independent expectations")
+
+    def authorize(operation, *_):
+        branches = tuple(root.glob("blue-branch-*"))
+        if operation == "validate_delta" and branches and failure == "changed_bytes":
+            (branches[0] / "source" / OFFLINE_REGRESSION_PATH).write_bytes(b"# substituted\n")
+        if operation != "stage_generated_test" or not branches:
+            return
+        if failure == "revoked":
+            raise CandidateDenied("fixture_revoked")
+        if failure == "linked_path":
+            (branches[0] / "source" / "generated_tests").symlink_to(
+                protected, target_is_directory=True
+            )
+
+    repository = CandidateRepository(root, authorize=authorize)
+    with pytest.raises(RuntimeError, match=reason):
+        _generate(
+            snapshot,
+            (request, findings),
+            cause.site,
+            repository,
+            scope,
+            include_offline_regression=True,
+        )
+    if failure in {"missing_evidence", "wrong_scope", "missing_path"}:
+        assert not (root / "target.git").exists()
+    assert not tuple(root.glob("blue-branch-*"))
+    assert list(protected.iterdir()) == [protected_file]
+    assert protected_file.read_bytes() == b"independent expectations"
 
 
 def _fixture_callable(source, name, namespace):
