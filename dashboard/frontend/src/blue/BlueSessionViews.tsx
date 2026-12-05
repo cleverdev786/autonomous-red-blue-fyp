@@ -19,13 +19,19 @@ export function fixtureErrorMessage(error: unknown) {
   return "The fixture request could not be confirmed. Try again.";
 }
 
+export function canRetainFixtureRead(error: unknown) {
+  return error instanceof ApiRequestError &&
+    (error.kind === "network" || error.kind === "timeout" || error.kind === "schema" || (error.status ?? 0) >= 500);
+}
+
 type SessionRead =
   | { kind: "loading" }
   | { kind: "error"; detail: string }
-  | { kind: "ready"; records: FixtureStatus[]; checkedAt: string };
+  | { kind: "ready"; records: FixtureStatus[]; checkedAt: string; refreshError?: string };
 
 export function useFixtureSessionRead(sessionId?: string) {
   const [state, setState] = useState<SessionRead>({ kind: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -35,15 +41,22 @@ export function useFixtureSessionRead(sessionId?: string) {
     void load.then(records => {
       if (!controller.signal.aborted) setState({ kind: "ready", records, checkedAt: new Date().toISOString() });
     }).catch(error => {
-      if (!controller.signal.aborted) setState({ kind: "error", detail: fixtureErrorMessage(error) });
+      if (controller.signal.aborted) return;
+      const detail = fixtureErrorMessage(error);
+      setState(previous => previous.kind === "ready" && canRetainFixtureRead(error)
+        ? { ...previous, refreshError: detail }
+        : { kind: "error", detail });
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefreshing(false);
     });
     return () => controller.abort();
   }, [sessionId, revision]);
   function refresh() {
-    setState({ kind: "loading" });
+    setRefreshing(true);
+    setState(previous => previous.kind === "ready" ? previous : { kind: "loading" });
     setRevision(value => value + 1);
   }
-  return { state, refresh };
+  return { state, refresh, refreshing };
 }
 
 function authorizedSummary(records: FixtureStatus[]) {
@@ -51,8 +64,9 @@ function authorizedSummary(records: FixtureStatus[]) {
   return `${count} authorized fixture session${count === 1 ? "" : "s"}`;
 }
 
-export function FixtureTime({ value }: { value: string }) {
-  return <time dateTime={value}>{new Date(value).toLocaleString()}</time>;
+export function FixtureTime({ value, utc = false }: { value: string; utc?: boolean }) {
+  return <time dateTime={value}>{new Date(value).toLocaleString(undefined,
+    utc ? { timeZone: "UTC", timeZoneName: "short" } : undefined)}</time>;
 }
 
 export function BlueOverview() {

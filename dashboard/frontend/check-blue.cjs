@@ -65,6 +65,8 @@ const mixedReview = render(FixtureReportView, { report: {
   gates: report.gates.map((gate, index) => index === 0 ? { ...gate, status: "failed", reason: "fixture_observation" }
     : index === 1 ? { ...gate, status: "inconclusive", reason: "missing_evidence" } : gate),
 } });
+const reviewOrder = render(FixtureReportView, { report, decision: React.createElement("button", null, "Review order marker") });
+assert.match(reviewOrder, /Candidate patch.*Gate outcomes<\/h3>.*Review order marker/s);
 assert.match(mixedReview, /10 of 12 fixture passes/);
 assert.match(mixedReview, /G1.*Failed.*G2.*Inconclusive.*Missing evidence/s);
 assert.match(mixedReview, /Unified fixture diff/);
@@ -105,6 +107,12 @@ const coverageHtml = render(MonitoringView, { monitor, coverage });
 assert.match(coverageHtml, /Stopped/);
 assert.match(coverageHtml, /Direct traffic is outside proxy visibility/);
 assert.match(coverageHtml, /CRS was outside the selected scope/);
+
+const recordedCoverage = render(MonitoringView, { monitor, coverage: { ...coverage, status: "available", audits: [{
+  observation_id: sessionId, observed_at: "2026-12-05T12:00:00Z", runtime_id: "fixture-runtime",
+  status_code: 200, rule_ids: [], detection_only: true,
+}] } });
+assert.match(recordedCoverage, /Observation dates \(UTC\).*From date.*Through date.*1 of 1 observations shown/s);
 
 global.fetch = async (url, options) => {
   requests.push([url, options]);

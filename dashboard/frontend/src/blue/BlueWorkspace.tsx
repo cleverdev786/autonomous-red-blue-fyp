@@ -13,7 +13,7 @@ import { FixtureReportPanel } from "./FixtureReportPanel";
 export function BlueWorkspace({ sessionId, onNavigate }: {
   sessionId?: string; onNavigate: (path: string) => void;
 }) {
-  const { state, refresh } = useFixtureSessionRead(sessionId);
+  const { state, refresh, refreshing } = useFixtureSessionRead(sessionId);
   const [commandError, setCommandError] = useState("");
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<FixtureScope["mode"]>("manual");
@@ -21,6 +21,9 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
   const pendingSetup = useRef<{ id: string; scope: FixtureScope } | null>(null);
   const command = useRef<AbortController | null>(null);
   const current = state.kind === "ready" ? state.records[0] : undefined;
+
+  const statusLoading = refreshing || state.kind === "loading";
+  const scopeCurrent = state.kind === "ready" && !refreshing && !state.refreshError;
 
   useEffect(() => () => command.current?.abort(), []);
 
@@ -47,17 +50,21 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
       {!sessionId && <Button asChild variant="outline"><a href={blueSetupPath}>Preview setup paths</a></Button>}
     </div>
     {commandError && <Notice title="Fixture command failed" tone="danger">{commandError}</Notice>}
-    <section className="panel" aria-labelledby="blue-status" aria-busy={state.kind === "loading"}>
+    <section className="panel" aria-labelledby="blue-status" aria-busy={statusLoading}>
       <div className="blue-fixture-heading">
         <h2 id="blue-status">{sessionId ? "Session status" : "Fixture session history"}</h2>
         {/* Keep keyboard focus on Refresh across the loading and retry states. */}
-        <ActionButton variant="secondary" aria-disabled={busy || state.kind === "loading"}
-          onClick={() => { if (!busy && state.kind !== "loading") refresh(); }}>Refresh status</ActionButton>
+        <ActionButton variant="secondary" aria-disabled={busy || statusLoading}
+          onClick={() => { if (!busy && !statusLoading) refresh(); }}>Refresh status</ActionButton>
       </div>
       {sessionId && <a href={blueRoute.path}>All fixture sessions</a>}
       {state.kind === "error" ? <Notice title="Fixture status unavailable" tone="danger">{state.detail}</Notice>
         : state.kind === "loading" ? <LoadingState label="Loading fixture status…" />
         : <>
+          {refreshing && <LoadingState label="Refreshing fixture status…" />}
+          {state.refreshError && <Notice title="Status refresh failed" tone="warning">
+            {state.refreshError} Showing the last successful read.
+          </Notice>}
           <p className="blue-fixture-checked muted">Status as of <FixtureTime value={state.checkedAt} /></p>
           {sessionId && current ? <>
             <dl className="blue-fixture-details">
@@ -70,7 +77,7 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
               <dt>Expires</dt><dd><FixtureTime value={current.session.scope.expires_at} /></dd>
               <dt>Operational results</dt><dd>N/A</dd>
             </dl>
-            {current.status === "active" && <ActionButton variant="secondary" disabled={busy}
+            {current.status === "active" && <ActionButton variant="secondary" disabled={busy || !scopeCurrent}
               onClick={() => { void run(async signal => {
                 await revokeFixtureSession(sessionId, current.revision, signal);
                 if (!signal.aborted) refresh();
@@ -83,7 +90,7 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
       {state.kind !== "ready" ? <p className="muted">Fixture status must be available before authorization.</p> :
       <form className="blue-fixture-form" onSubmit={event => {
         event.preventDefault();
-        if (!confirmed) return;
+        if (!confirmed || !scopeCurrent) return;
         void run(async signal => {
           if (pendingSetup.current && Date.parse(pendingSetup.current.scope.expires_at) <= Date.now()) {
             pendingSetup.current = null;
@@ -111,13 +118,13 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
             onChange={event => setConfirmed(event.target.checked)} />
           I authorize this fixture scope.
         </label>
-        <ActionButton type="submit" disabled={!confirmed || busy}>
+        <ActionButton type="submit" disabled={!confirmed || busy || !scopeCurrent}>
           {busy ? "Authorizing…" : "Authorize fixture session"}
         </ActionButton>
       </form>}
     </section>}
     {sessionId && current &&
-      <FixtureReportPanel key={sessionId} sessionId={current.session.session_id} revision={current.revision}
-        busy={busy} run={run} />}
+      <FixtureReportPanel key={current.status} sessionId={current.session.session_id} revision={current.revision}
+        busy={busy} scopeCurrent={scopeCurrent && current.status === "active"} run={run} />}
   </div>;
 }

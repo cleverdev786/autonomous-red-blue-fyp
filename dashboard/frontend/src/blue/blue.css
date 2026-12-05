@@ -141,6 +141,7 @@
 .blue-evidence-totals { display: flex; flex-wrap: wrap; gap: var(--space-sm) var(--space-lg); margin: var(--space-md) 0 0; }
 .blue-evidence-totals dt { color: var(--color-muted); font-size: .8125rem; }
 .blue-evidence-totals dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.blue-proxy-date-filter { min-width: 0; margin: 0; padding: 0; border: 0; }
 .blue-evidence-list [id^="observation-"] { scroll-margin-top: 80px; }
 .blue-evidence-disclosure { border-top: 1px solid var(--color-border-soft); }
 .blue-evidence-disclosure summary { padding-block: var(--space-md); cursor: pointer; }
@@ -164,10 +165,15 @@
 .blue-review-grid {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-areas: "patch review" "gates review";
+  grid-template-rows: auto 1fr;
   gap: var(--space-base);
   align-items: start;
 }
 .blue-review-grid > * { min-width: 0; }
+.blue-review-grid > .blue-patch-panel { grid-area: patch; }
+.blue-review-grid > .blue-gates { grid-area: gates; }
+.blue-review-summary { grid-area: review; }
 .blue-patch-totals {
   color: var(--color-muted);
   font-size: .875rem;

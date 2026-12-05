@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { EmptyState } from "../ui";
+import { useEffect, useState } from "react";
+import { ActionButton, EmptyState } from "../ui";
 import { FixtureTime } from "./BlueSessionViews";
 import type { CoverageStatus, FixtureCoverage, FixtureMonitor, FixtureSource, ObservationCounts } from "./evidenceApi";
 
@@ -43,7 +43,13 @@ export function MonitoringView({ monitor, coverage }: { monitor: FixtureMonitor;
   const proxyUnmeasured = ["out_of_scope", "missing", "pending"].includes(coverage.status);
   const applicationMeasured = monitor.sources["fixture-application"]?.status === "available" ||
     coverage.unlinked_application > 0 || coverage.links.length > 0;
-  const audits = [...coverage.audits].sort((left, right) => Date.parse(right.observed_at) - Date.parse(left.observed_at));
+  const [fromDate, setFromDate] = useState("");
+  const [throughDate, setThroughDate] = useState("");
+  const invalidDates = fromDate && throughDate && Date.parse(fromDate) > Date.parse(throughDate);
+  const audits = coverage.audits.filter(audit => {
+    const date = new Date(audit.observed_at).toISOString().slice(0, 10);
+    return (!fromDate || date >= fromDate) && (!throughDate || date <= throughDate);
+  }).sort((left, right) => Date.parse(right.observed_at) - Date.parse(left.observed_at));
   useEffect(() => {
     function selectObservation() {
       if (!window.location.hash.startsWith("#observation-")) return;
@@ -57,7 +63,7 @@ export function MonitoringView({ monitor, coverage }: { monitor: FixtureMonitor;
     selectObservation();
     window.addEventListener("hashchange", selectObservation);
     return () => window.removeEventListener("hashchange", selectObservation);
-  }, [coverage]);
+  }, []);
   return <>
     <div className="blue-evidence-grid">
       <section className="panel" aria-labelledby="blue-monitor-sources">
@@ -91,14 +97,31 @@ export function MonitoringView({ monitor, coverage }: { monitor: FixtureMonitor;
     </div>
     <section className="panel" aria-labelledby="blue-proxy-observations">
       <h2 id="blue-proxy-observations">Retained proxy observations</h2>
-      {audits.length === 0 ? <EmptyState title="No retained proxy observations"
+      {coverage.audits.length === 0 ? <EmptyState title="No retained proxy observations"
         description="Proxy observations appear when the fixture store has a detection-only record." />
         : <>
           <p className="muted">Sanitized detection-only records, newest first.</p>
-          <ul className="blue-evidence-list">
+          <fieldset className="blue-proxy-date-filter">
+            <legend>Observation dates (UTC)</legend>
+            <div className="blue-fixture-actions blue-fixture-controls">
+              <label>From date<input id="blue-proxy-from" type="date" value={fromDate}
+                onChange={event => setFromDate(event.target.value)} /></label>
+              <label>Through date<input id="blue-proxy-through" type="date" value={throughDate}
+                aria-invalid={!!invalidDates} aria-describedby={invalidDates ? "blue-proxy-date-error" : undefined}
+                onChange={event => setThroughDate(event.target.value)} /></label>
+              <ActionButton variant="secondary" disabled={!fromDate && !throughDate} onClick={() => {
+                setFromDate("");
+                setThroughDate("");
+              }}>Clear date filter</ActionButton>
+            </div>
+          </fieldset>
+          {invalidDates ? <p id="blue-proxy-date-error" role="alert">Enter an end date on or after the start date.</p>
+            : <p className="muted" role="status">{audits.length} of {coverage.audits.length} observations shown</p>}
+          {!invalidDates && (audits.length === 0 ? <EmptyState title="No matching proxy observations"
+            description="Change or clear the observation dates." /> : <ul className="blue-evidence-list">
             {audits.map(audit => <li key={audit.observation_id} id={`observation-${audit.observation_id}`}>
               <details className="blue-evidence-disclosure">
-                <summary>HTTP {audit.status_code} · <FixtureTime value={audit.observed_at} /></summary>
+                <summary>HTTP {audit.status_code} · <FixtureTime value={audit.observed_at} utc /></summary>
                 <dl className="blue-fixture-details">
                   <dt>Observation ID</dt><dd>{audit.observation_id}</dd>
                   <dt>Runtime</dt><dd>{audit.runtime_id}</dd>
@@ -106,7 +129,7 @@ export function MonitoringView({ monitor, coverage }: { monitor: FixtureMonitor;
                 </dl>
               </details>
             </li>)}
-          </ul>
+          </ul>)}
         </>}
     </section>
   </>;

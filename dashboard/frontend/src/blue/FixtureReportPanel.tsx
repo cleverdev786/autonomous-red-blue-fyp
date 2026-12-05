@@ -5,10 +5,11 @@ import { readFixtureVerificationReport, rejectFixtureCandidate, type FixtureVeri
 import { FixtureTime, fixtureErrorMessage } from "./BlueSessionViews";
 import { FixtureReportView } from "./FixtureReportView";
 
-export function FixtureReportPanel({ sessionId, revision, busy, run }: {
+export function FixtureReportPanel({ sessionId, revision, busy, scopeCurrent, run }: {
   sessionId: string;
   revision: number;
   busy: boolean;
+  scopeCurrent: boolean;
   run: (action: (signal: AbortSignal) => Promise<void>) => Promise<void>;
 }) {
   const [report, setReport] = useState<FixtureVerificationReport | null>(null);
@@ -72,7 +73,7 @@ export function FixtureReportPanel({ sessionId, revision, busy, run }: {
         {reviewError && <Notice title="Fixture rejection failed" tone="danger">{reviewError}</Notice>}
         {report.review.can_reject && !loadError ? <form className="blue-fixture-form" onSubmit={event => {
           event.preventDefault();
-          if (!reason.trim() || loading || busy) return;
+          if (!reason.trim() || loading || busy || !scopeCurrent) return;
           setReviewError("");
           void run(async signal => {
             try {
@@ -87,9 +88,9 @@ export function FixtureReportPanel({ sessionId, revision, busy, run }: {
           });
         }}>
           <label htmlFor="blue-fixture-rejection">Rejection reason</label>
-          <textarea id="blue-fixture-rejection" rows={3} maxLength={300} required disabled={busy || loading}
+          <textarea id="blue-fixture-rejection" rows={3} maxLength={300} required disabled={busy || loading || !scopeCurrent}
             value={reason} onChange={event => setReason(event.target.value)} />
-          <ActionButton type="submit" variant="secondary" disabled={busy || loading || !reason.trim()}>
+          <ActionButton type="submit" variant="secondary" disabled={busy || loading || !scopeCurrent || !reason.trim()}>
             Reject fixture candidate
           </ActionButton>
         </form> : !report.review.rejection && <p>Fixture rejection is unavailable for this report.</p>}

@@ -1125,6 +1125,10 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Remaining acceptance.** B52 stays open for operational B19/B51 acceptance. The fixture supplies a unified diff and source identifiers. Operational baseline/candidate outcomes, timings and protected evidence are unavailable. Preset gate outcomes provide zero G1–G12 credit.
 
+**B50–B52 fixture audit corrections (2026-12-05).** Session and evidence refresh keep the last successful view and its filters. Retryable failures label the view as stale, access denials discard it, and fixture mutations require current scope status. Monitoring filters retained proxy observations by inclusive UTC dates without changing source counters. Candidate patch, gate outcomes, and review controls follow that order in the narrow layout and keyboard sequence. These corrections satisfy the audited fixture requirements in [UI design](ui-design.md#mobile-and-accessibility) and its [state matrix](ui-design.md#state-matrix). Operational acceptance remains open. Remaining visual polish belongs to B55.
+
+**Correction verification.** All 11 frontend checks, the TypeScript/Vite production build, 94 focused offline Python tests including Red read API and fixture denials, and `git diff --check` passed. An isolated Edge run against persisted inert fixture records verified filter retention, transient refresh failure and retry, clearing on access denial, refreshed revocation, inclusive date filtering across UTC midnight, and verification before rejection at narrow widths. Checks covered 320, 390, 768, 1024, and 1440 px, with five axe scans across light and dark themes reporting zero violations. Browser Blue requests were GET-only, no Red endpoint was called, and the observed monitoring, coverage, and investigation records matched before and after.
+
 > Checkpoint after B52: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ### B53 — Approval queue and high-risk review

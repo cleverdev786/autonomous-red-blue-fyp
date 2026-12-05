@@ -158,15 +158,15 @@ export function FixtureReportView({ report, decision, historyState }: {
     </nav>
     <div className="blue-review-grid">
       <CandidatePatch candidate={report.candidate} identity={report.identity} />
-      <div>
+      <GateOutcomes gates={report.gates} />
+      <div className="blue-review-summary">
+        <FixtureRisk risk={report.patch_risk} />
         <section className="panel blue-case-review" aria-labelledby="blue-attempt-history">
           <h3 id="blue-attempt-history" tabIndex={-1}>Attempt history</h3>
           <AttemptHistory history={report.attempt_history} state={historyState} />
           {decision}
         </section>
-        <FixtureRisk risk={report.patch_risk} />
       </div>
     </div>
-    <GateOutcomes gates={report.gates} />
   </>;
 }
