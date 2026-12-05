@@ -107,6 +107,51 @@ def build_fixture_report(
     return FixtureVerificationReport(identity, gates)
 
 
+def demo_fixture_report() -> FixtureVerificationReport:
+    """Show the strongest synthetic outcome without creating a candidate or running checks."""
+    generated_test = GeneratedTestDigest("generated_tests/test_example.py", "a" * 64)
+    candidate = CandidateDelta(
+        branch_ref="refs/heads/blue/fixture/example",
+        baseline=BaselineIdentity(
+            target_id="blue-fixture",
+            commit="1" * 40,
+            tree="2" * 40,
+            source_sha256="3" * 64,
+            build_context_sha256="4" * 64,
+            image_id="sha256:" + "5" * 64,
+            container_id="6" * 64,
+        ),
+        baseline_ref="refs/heads/fixture-baseline",
+        base_commit="7" * 40,
+        base_tree="2" * 40,
+        tree="8" * 40,
+        paths=(generated_test.path,),
+        insertions=1,
+        deletions=0,
+        patch=b"synthetic patch identity for the Blue demo",
+        generated_tests=(generated_test,),
+    )
+    identity = FixtureEvidenceIdentity.from_candidate(candidate)
+    checks = tuple(
+        VerificationCheckResult(
+            check_id=check_id,
+            status=VerificationCheckStatus.PASSED,
+            duration_ms=0,
+            details="Synthetic observation",
+        )
+        for check_id in CHECK_IDS
+    )
+    return build_fixture_report(
+        candidate,
+        tuple(
+            FixtureGateEvidence(
+                gate, identity, FixtureGateStatus.FIXTURE_PASS, checks if gate == "G9" else ()
+            )
+            for gate in _GATES
+        ),
+    )
+
+
 def _gate_result(
     gate: str, identity: FixtureEvidenceIdentity, evidence: FixtureGateEvidence | None
 ) -> FixtureGateResult:

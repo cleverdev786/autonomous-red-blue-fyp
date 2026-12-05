@@ -16,6 +16,25 @@ export type FixtureStatus = {
   status: "active" | "expired" | "revoked";
   revision: 1 | 2;
 };
+const gateStatuses = ["fixture_pass", "failed", "inconclusive", "blocked", "cancelled"] as const;
+type FixtureGateStatus = typeof gateStatuses[number];
+export type FixtureVerificationReport = {
+  fixture_only: true;
+  eligible: false;
+  identity: {
+    baseline: { target_id: typeof FIXTURE_TARGET; tree: string };
+    branch_ref: string;
+    candidate_tree: string;
+    patch_sha256: string;
+    generated_tests: { path: string; sha256: string }[];
+  };
+  gates: {
+    gate: string;
+    status: FixtureGateStatus;
+    reason: string;
+    checks: { check_id: string; status: "fixture_pass" | "failed" | "not_run" }[];
+  }[];
+};
 
 function schemaError(): never {
   throw new ApiRequestError("schema", "Blue fixture API returned an invalid session.");
@@ -49,6 +68,28 @@ export async function listFixtureSessions(signal?: AbortSignal): Promise<Fixture
 
 export async function readFixtureSession(id: string, signal?: AbortSignal): Promise<FixtureStatus> {
   return fixtureStatus(await requestJson<unknown>(`${SESSIONS}/${encodeURIComponent(id)}`, { signal }));
+}
+
+export async function readFixtureVerificationReport(
+  id: string, signal?: AbortSignal,
+): Promise<FixtureVerificationReport> {
+  const report = await requestJson<Partial<FixtureVerificationReport> | null>(
+    `${SESSIONS}/${encodeURIComponent(id)}/verification-report`, { signal },
+  );
+  const identity = report?.identity;
+  if (report?.fixture_only !== true || report.eligible !== false ||
+      identity?.baseline?.target_id !== FIXTURE_TARGET || typeof identity.baseline.tree !== "string" ||
+      typeof identity.branch_ref !== "string" || typeof identity.candidate_tree !== "string" ||
+      typeof identity.patch_sha256 !== "string" || !Array.isArray(identity.generated_tests) ||
+      identity.generated_tests.some(test => typeof test?.path !== "string" || typeof test.sha256 !== "string") ||
+      !Array.isArray(report.gates) || report.gates.length !== 12 ||
+      report.gates.some((gate, index) => gate?.gate !== `G${index + 1}` ||
+        !gateStatuses.includes(gate.status) || typeof gate.reason !== "string" || !Array.isArray(gate.checks) ||
+        gate.checks.some(check => typeof check?.check_id !== "string" ||
+          !["fixture_pass", "failed", "not_run"].includes(check.status)))) {
+    throw new ApiRequestError("schema", "Blue fixture API returned an invalid verification report.");
+  }
+  return report as FixtureVerificationReport;
 }
 
 async function command(path: string, body: object, signal?: AbortSignal): Promise<unknown> {

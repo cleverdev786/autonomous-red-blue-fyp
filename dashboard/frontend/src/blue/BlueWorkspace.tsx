@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ApiRequestError } from "../api";
 import { blueRoute, blueSessionPath } from "../routes";
 import { ActionButton, EmptyState, LoadingState, Notice } from "../ui";
 import {
   FIXTURE_SNAPSHOT, FIXTURE_TARGET, createFixtureSession, listFixtureSessions,
-  readFixtureSession, revokeFixtureSession, type FixtureScope, type FixtureStatus,
+  readFixtureSession, readFixtureVerificationReport, revokeFixtureSession,
+  type FixtureScope, type FixtureStatus, type FixtureVerificationReport,
 } from "./api";
 
 const statusLabels = { active: "Authorized", expired: "Expired", revoked: "Revoked" } as const;
@@ -18,6 +19,53 @@ function message(error: unknown): string {
     if (error.status === 422) return "The fixture scope is invalid.";
   }
   return "The fixture request could not be confirmed. Try again.";
+}
+
+function FixtureReportPanel({ sessionId }: { sessionId: string }) {
+  const [report, setReport] = useState<FixtureVerificationReport | null>(null);
+  const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readFixtureVerificationReport(sessionId, controller.signal).then(result => {
+      if (!controller.signal.aborted) setReport(result);
+    }).catch(error => {
+      if (!controller.signal.aborted) setLoadError(message(error));
+    });
+    return () => controller.abort();
+  }, [sessionId]);
+
+  return <section className="panel" aria-labelledby="blue-verification-report">
+    <h2 id="blue-verification-report">Fixture verification report</h2>
+    {loadError ? <Notice title="Fixture report unavailable" tone="danger">{loadError}</Notice>
+      : !report ? <LoadingState label="Loading fixture report…" /> : <>
+        <Notice title="Operational acceptance disabled" tone="warning">
+          This example shows preset outcomes for illustration. Fixture outcomes satisfy zero operational gates.
+        </Notice>
+        <dl className="blue-fixture-details">
+          <dt>Baseline tree</dt><dd><code>{report.identity.baseline.tree}</code></dd>
+          <dt>Candidate branch</dt><dd><code>{report.identity.branch_ref}</code></dd>
+          <dt>Candidate tree</dt><dd><code>{report.identity.candidate_tree}</code></dd>
+          <dt>Patch SHA-256</dt><dd><code>{report.identity.patch_sha256}</code></dd>
+          {report.identity.generated_tests.map(test => <Fragment key={test.path}>
+            <dt>Generated artifact</dt><dd><code>{test.path}</code><br/><code>{test.sha256}</code></dd>
+          </Fragment>)}
+        </dl>
+        <dl className="blue-fixture-details">
+          {report.gates.map(gate => <Fragment key={gate.gate}>
+            <dt>{gate.gate}</dt><dd>
+              {gate.status === "fixture_pass" ? "Fixture pass" : `${gate.status} · ${gate.reason.replaceAll("_", " ")}`}
+              {gate.checks.length > 0 && <details>
+                <summary>Functional checks ({gate.checks.length})</summary>
+                <ul>{gate.checks.map(check => <li key={check.check_id}>
+                  {check.check_id.replaceAll("_", " ")} · {check.status.replaceAll("_", " ")}
+                </li>)}</ul>
+              </details>}
+            </dd>
+          </Fragment>)}
+        </dl>
+      </>}
+  </section>;
 }
 
 export function BlueWorkspace({ sessionId, onNavigate }: {
@@ -142,5 +190,7 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
             {record.session.session_id}</a> <span>{statusLabels[record.status]}</span></li>)}</ul>
         : <EmptyState title="No fixture sessions" description="Authorize a fixture scope to create a session." />}
     </section>
+    {sessionId && current?.session.session_id === sessionId && !readError &&
+      <FixtureReportPanel key={`${sessionId}:${refresh}`} sessionId={sessionId} />}
   </>;
 }

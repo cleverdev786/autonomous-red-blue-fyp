@@ -152,6 +152,82 @@ def test_fixture_admits_only_scope_commands(fixture_console, action, expected_st
     assert result.status_code == expected_status
 
 
+def test_b19_report_is_a_read_only_owner_scoped_fixture(fixture_console, monkeypatch, tmp_path):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(SESSIONS, json=payload, headers=owner)
+    assert created.status_code == 201
+    session_path = f"{SESSIONS}/{created.json()['session_id']}"
+    path = session_path + "/verification-report"
+    before = client.get(session_path, headers=owner).json()
+
+    assert client.get(path).status_code == 401
+    assert (
+        client.get(path, headers={**owner, "Origin": "https://untrusted.test"}).status_code == 403
+    )
+    result = client.get(path, headers=owner)
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    report = result.json()
+    assert report["fixture_only"] is True
+    assert report["eligible"] is False
+    assert report["identity"]["baseline"]["target_id"] == "blue-fixture"
+    assert report["identity"]["candidate_tree"] != report["identity"]["base_tree"]
+    assert len(report["identity"]["patch_sha256"]) == 64
+    assert len(report["identity"]["generated_tests"]) == 1
+    assert [(gate["gate"], gate["status"]) for gate in report["gates"]] == [
+        (f"G{index}", "fixture_pass") for index in range(1, 13)
+    ]
+    assert len(report["gates"][8]["checks"]) == 8
+    assert all(check["status"] == "fixture_pass" for check in report["gates"][8]["checks"])
+    assert client.post(path, headers=owner, json=report).status_code == 405
+    assert client.get(session_path, headers=owner).json() == before
+    restarted = make_client()
+    assert restarted.get(path, headers=login(restarted)).json() == report
+
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-operator")
+    assert client.get(path, headers=login(client, "other-operator")).status_code == 404
+    red_only = ASGIClient(create_console_app(red_state_db=tmp_path / "red.db", require_login=False))
+    assert red_only.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("mode", ["manual", "autonomous"])
+def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_console, mode):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(
+        SESSIONS, json={**payload, "scope": {**payload["scope"], "mode": mode}}, headers=owner
+    )
+    assert created.status_code == 201
+    session_path = f"{SESSIONS}/{created.json()['session_id']}"
+    path = session_path + "/verification-report"
+    report = client.get(path, headers=owner).json()
+    assert report["eligible"] is False
+    assert all(gate["status"] == "fixture_pass" for gate in report["gates"])
+    before = client.get(session_path, headers=owner).json()
+
+    forged = {"fixture_only": False, "eligible": True, "identity": report["identity"]}
+    for action in ("approve", "accept", "auto_accept", "commit"):
+        request = {"action": action, "expected_revision": 1}
+        for body in (request, {**request, "report": forged}):
+            denied = client.post(session_path + "/commands", json=body, headers=owner)
+            assert denied.status_code == 422
+            assert denied.json()["error"]["code"] == "invalid_request"
+
+    scope_check = {"action": "check_scope", "expected_revision": 1}
+    assert (
+        client.post(session_path + "/commands", json=scope_check, headers=owner).status_code == 200
+    )
+    with_report = {**scope_check, "report": forged}
+    assert (
+        client.post(session_path + "/commands", json=with_report, headers=owner).status_code == 422
+    )
+    assert client.get(session_path, headers=owner).json() == before
+    assert client.get(path, headers=owner).json() == report
+
+
 def test_scope_expires_and_revocation_survives_app_recreation(fixture_console):
     make_client, login, payload, now = fixture_console
     client = make_client()

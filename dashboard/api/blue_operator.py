@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
@@ -16,6 +17,7 @@ from services.blue.crs_monitoring import BlueCRSCollector
 from services.blue.investigations import BlueFixtureInvestigations
 from services.blue.monitoring import BlueFixtureMonitoring
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
+from verification.blue_verification import FixtureGateStatus, demo_fixture_report
 
 Command = TypeVar("Command", bound=BaseModel)
 
@@ -168,6 +170,43 @@ def register_blue_fixture_operator(
         except (sqlite3.Error, ValidationError):
             return error(503, "fixture_store_unavailable")
         return response(report.model_dump(mode="json"))
+
+    @router.get("/sessions/{session_id}/verification-report")
+    def read_verification_report(request: Request, session_id: UUID) -> JSONResponse:
+        if not read_origin_allowed(request):
+            return error(403, "invalid_origin")
+        try:
+            sessions.read(request.state.local_operator, session_id)
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+
+        report = demo_fixture_report()
+        return response(
+            {
+                "fixture_only": True,
+                "eligible": report.eligible,
+                "identity": jsonable_encoder(report.identity),
+                "gates": [
+                    {
+                        "gate": gate.gate,
+                        "status": gate.status,
+                        "reason": gate.reason,
+                        "checks": [
+                            {
+                                "check_id": check.check_id,
+                                "status": FixtureGateStatus.FIXTURE_PASS
+                                if check.passed
+                                else check.status,
+                            }
+                            for check in gate.checks
+                        ],
+                    }
+                    for gate in report.gates
+                ],
+            }
+        )
 
     @router.post("/sessions/{session_id}/monitoring")
     async def submit_monitoring(request: Request, session_id: UUID) -> JSONResponse:
