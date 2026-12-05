@@ -1,9 +1,17 @@
 """B10 authorization records for the offline Blue fixture."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+)
 
 from schemas.common import Identifier
 
@@ -48,3 +56,32 @@ class BlueFixtureSessionStatus(BaseModel):
     session: BlueFixtureSession
     status: Literal["active", "expired", "revoked"]
     revision: Literal[1, 2]
+
+
+FixturePatchDigest = Annotated[str, StringConstraints(strict=True, pattern=r"^[0-9a-f]{64}$")]
+FixtureRejectionReason = Annotated[
+    str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=300)
+]
+
+
+class RejectBlueFixtureCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    patch_sha256: FixturePatchDigest
+    expected_revision: int = Field(strict=True, ge=1)
+    reason: FixtureRejectionReason
+
+    @field_validator("reason")
+    @classmethod
+    def validate_reason(cls, reason: str) -> str:
+        if any(not char.isprintable() and char not in "\n\t" for char in reason):
+            raise ValueError("Unsupported characters in rejection reason.")
+        return reason
+
+
+class BlueFixtureRejection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    patch_sha256: FixturePatchDigest
+    reason: FixtureRejectionReason
+    rejected_at: AwareDatetime

@@ -12,12 +12,21 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 from schemas.blue_monitoring import FixtureMonitoringCommand
-from schemas.blue_team import BlueFixtureCommand, CreateBlueFixtureSession
+from schemas.blue_team import (
+    BlueFixtureCommand,
+    CreateBlueFixtureSession,
+    RejectBlueFixtureCandidate,
+)
 from services.blue.crs_monitoring import BlueCRSCollector
 from services.blue.investigations import BlueFixtureInvestigations
 from services.blue.monitoring import BlueFixtureMonitoring
+from services.blue.remediation_policy import assess_fixture_risk
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
-from verification.blue_verification import FixtureGateStatus, demo_fixture_report
+from verification.blue_verification import (
+    DEMO_FIXTURE_CANDIDATE,
+    FixtureGateStatus,
+    demo_fixture_report,
+)
 
 Command = TypeVar("Command", bound=BaseModel)
 
@@ -34,8 +43,11 @@ def denied_response(denied: BlueFixtureDenied) -> JSONResponse:
     status = {
         "monitor_already_started": 409,
         "monitor_not_found": 404,
+        "rejection_conflict": 409,
         "request_conflict": 409,
+        "review_unavailable": 409,
         "session_not_found": 404,
+        "stale_candidate": 409,
         "stale_revision": 409,
     }.get(denied.code, 403)
     return error(status, denied.code)
@@ -175,18 +187,39 @@ def register_blue_fixture_operator(
     def read_verification_report(request: Request, session_id: UUID) -> JSONResponse:
         if not read_origin_allowed(request):
             return error(403, "invalid_origin")
+        candidate = DEMO_FIXTURE_CANDIDATE
         try:
-            sessions.read(request.state.local_operator, session_id)
+            can_reject, rejection = sessions.review(
+                request.state.local_operator, session_id, candidate.patch_sha256
+            )
         except BlueFixtureDenied as denied:
             return denied_response(denied)
         except (sqlite3.Error, ValidationError):
             return error(503, "fixture_store_unavailable")
 
         report = demo_fixture_report()
+        patch_risk = assess_fixture_risk(
+            report,
+            {
+                "footprint": 0,
+                "behavioral_impact": 0,
+                "strategy_maturity": 0,
+                "interaction": 1,
+                "residual_uncertainty": 0,
+            },
+        )
         return response(
             {
                 "fixture_only": True,
                 "eligible": report.eligible,
+                "candidate": {
+                    "paths": candidate.paths,
+                    "insertions": candidate.insertions,
+                    "deletions": candidate.deletions,
+                    "diff": candidate.patch.decode(),
+                },
+                "review": {"can_reject": can_reject, "rejection": jsonable_encoder(rejection)},
+                "patch_risk": jsonable_encoder(patch_risk),
                 "identity": jsonable_encoder(report.identity),
                 "gates": [
                     {
@@ -207,6 +240,25 @@ def register_blue_fixture_operator(
                 ],
             }
         )
+
+    @router.post("/sessions/{session_id}/verification-report/rejection")
+    async def reject_candidate(request: Request, session_id: UUID) -> JSONResponse:
+        command = await command_body(request, RejectBlueFixtureCandidate)
+        if isinstance(command, JSONResponse):
+            return command
+        try:
+            rejection = await run_in_threadpool(
+                sessions.reject_candidate,
+                request.state.local_operator,
+                session_id,
+                DEMO_FIXTURE_CANDIDATE.patch_sha256,
+                command,
+            )
+        except BlueFixtureDenied as denied:
+            return denied_response(denied)
+        except (sqlite3.Error, ValidationError):
+            return error(503, "fixture_store_unavailable")
+        return response(rejection.model_dump(mode="json"))
 
     @router.post("/sessions/{session_id}/monitoring")
     async def submit_monitoring(request: Request, session_id: UUID) -> JSONResponse:

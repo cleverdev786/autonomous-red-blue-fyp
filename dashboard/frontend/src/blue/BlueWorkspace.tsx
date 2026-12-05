@@ -4,7 +4,7 @@ import { blueRoute, blueSessionPath } from "../routes";
 import { ActionButton, EmptyState, LoadingState, Notice } from "../ui";
 import {
   FIXTURE_SNAPSHOT, FIXTURE_TARGET, createFixtureSession, listFixtureSessions,
-  readFixtureSession, readFixtureVerificationReport, revokeFixtureSession,
+  readFixtureSession, readFixtureVerificationReport, rejectFixtureCandidate, revokeFixtureSession,
   type FixtureScope, type FixtureStatus, type FixtureVerificationReport,
 } from "./api";
 
@@ -21,9 +21,17 @@ function message(error: unknown): string {
   return "The fixture request could not be confirmed. Try again.";
 }
 
-function FixtureReportPanel({ sessionId }: { sessionId: string }) {
+function FixtureReportPanel({ sessionId, revision, busy, run }: {
+  sessionId: string;
+  revision: number;
+  busy: boolean;
+  run: (action: (signal: AbortSignal) => Promise<void>) => Promise<void>;
+}) {
   const [report, setReport] = useState<FixtureVerificationReport | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [reason, setReason] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const reviewStatus = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,6 +59,25 @@ function FixtureReportPanel({ sessionId }: { sessionId: string }) {
             <dt>Generated artifact</dt><dd><code>{test.path}</code><br/><code>{test.sha256}</code></dd>
           </Fragment>)}
         </dl>
+        <h3 id="blue-fixture-diff">Fixture candidate diff</h3>
+        <p>{report.candidate.insertions} added · {report.candidate.deletions} removed</p>
+        <ul className="blue-fixture-paths">
+          {report.candidate.paths.map(path => <li key={path}><code>{path}</code></li>)}
+        </ul>
+        <pre className="blue-fixture-diff" role="region" aria-labelledby="blue-fixture-diff" tabIndex={0}>
+          <code>{report.candidate.diff}</code>
+        </pre>
+        <h3>Fixture patch risk</h3>
+        <p>{report.patch_risk.level ?? "Unassessed"} · {report.patch_risk.policy_version}</p>
+        {report.patch_risk.verification_issue && <p>{report.patch_risk.verification_issue}</p>}
+        {report.patch_risk.blocking_gates.length > 0 &&
+          <p>Blocking gates · {report.patch_risk.blocking_gates.join(", ")}</p>}
+        <dl className="blue-fixture-details">
+          {report.patch_risk.factors.map(factor => <Fragment key={factor.dimension}>
+            <dt>{factor.dimension.replaceAll("_", " ")}</dt>
+            <dd>{factor.score ?? "Unassessed"} · {factor.reason}</dd>
+          </Fragment>)}
+        </dl>
         <dl className="blue-fixture-details">
           {report.gates.map(gate => <Fragment key={gate.gate}>
             <dt>{gate.gate}</dt><dd>
@@ -64,6 +91,38 @@ function FixtureReportPanel({ sessionId }: { sessionId: string }) {
             </dd>
           </Fragment>)}
         </dl>
+        <h3>Review decision</h3>
+        <p className="muted">Retry is unavailable until attempt controls are in place.</p>
+        <div role="status" ref={reviewStatus} tabIndex={-1}>
+          {report.review.rejection && <>
+            <p><strong>Fixture candidate rejected</strong></p>
+            <p className="blue-fixture-reason">{report.review.rejection.reason}</p>
+          </>}
+        </div>
+        {reviewError && <Notice title="Fixture rejection failed" tone="danger">{reviewError}</Notice>}
+        {report.review.can_reject ? <form className="blue-fixture-form" onSubmit={event => {
+          event.preventDefault();
+          if (!reason.trim()) return;
+          setReviewError("");
+          void run(async signal => {
+            try {
+              const rejection = await rejectFixtureCandidate(sessionId, revision, report.identity.patch_sha256, reason, signal);
+              if (!signal.aborted) {
+                setReport({ ...report, review: { can_reject: false, rejection } });
+                reviewStatus.current?.focus();
+              }
+            } catch (error) {
+              if (!signal.aborted) setReviewError(message(error));
+            }
+          });
+        }}>
+          <label htmlFor="blue-fixture-rejection">Rejection reason</label>
+          <textarea id="blue-fixture-rejection" rows={3} maxLength={300} required disabled={busy}
+            value={reason} onChange={event => setReason(event.target.value)} />
+          <ActionButton type="submit" variant="secondary" disabled={busy || !reason.trim()}>
+            Reject fixture candidate
+          </ActionButton>
+        </form> : !report.review.rejection && <p>Fixture rejection is unavailable for this session.</p>}
       </>}
   </section>;
 }
@@ -191,6 +250,7 @@ export function BlueWorkspace({ sessionId, onNavigate }: {
         : <EmptyState title="No fixture sessions" description="Authorize a fixture scope to create a session." />}
     </section>
     {sessionId && current?.session.session_id === sessionId && !readError &&
-      <FixtureReportPanel key={`${sessionId}:${refresh}`} sessionId={sessionId} />}
+      <FixtureReportPanel key={`${sessionId}:${refresh}`} sessionId={sessionId} revision={current.revision}
+        busy={busy} run={run} />}
   </>;
 }

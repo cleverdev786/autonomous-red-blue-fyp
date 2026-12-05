@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -36,10 +37,17 @@ def fixture_console(monkeypatch):
         assert csrf.status_code == 200
         return {**headers, "X-Blue-CSRF": csrf.json()["csrf_token"]}
 
-    with BlueFixtureSessions(clock=lambda: now[0]) as sessions:
+    with BlueFixtureSessions(clock=lambda: now[0]) as sessions, ExitStack() as clients:
 
-        def make_client():
-            return ASGIClient(create_console_app(blue_fixture_sessions=sessions))
+        def make_client(*, reopen=False):
+            store = (
+                clients.enter_context(
+                    BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0])
+                )
+                if reopen
+                else sessions
+            )
+            return ASGIClient(create_console_app(blue_fixture_sessions=store))
 
         payload = {
             "request_id": "request-1",
@@ -172,6 +180,15 @@ def test_b19_report_is_a_read_only_owner_scoped_fixture(fixture_console, monkeyp
     report = result.json()
     assert report["fixture_only"] is True
     assert report["eligible"] is False
+    risk = report["patch_risk"]
+    assert risk["level"] == "medium"
+    assert risk["policy_version"] == "blue-fixture-risk-v1"
+    assert risk["factors"][3] == {
+        "dimension": "interaction",
+        "score": 1,
+        "reason": "Shared dependencies.",
+    }
+    assert "severity" not in risk
     assert report["identity"]["baseline"]["target_id"] == "blue-fixture"
     assert report["identity"]["candidate_tree"] != report["identity"]["base_tree"]
     assert len(report["identity"]["patch_sha256"]) == 64
@@ -205,11 +222,12 @@ def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_conso
     path = session_path + "/verification-report"
     report = client.get(path, headers=owner).json()
     assert report["eligible"] is False
+    assert report["patch_risk"]["level"] == "medium"
     assert all(gate["status"] == "fixture_pass" for gate in report["gates"])
     before = client.get(session_path, headers=owner).json()
 
     forged = {"fixture_only": False, "eligible": True, "identity": report["identity"]}
-    for action in ("approve", "accept", "auto_accept", "commit"):
+    for action in ("approve", "accept", "auto_accept", "commit", "retry"):
         request = {"action": action, "expected_revision": 1}
         for body in (request, {**request, "report": forged}):
             denied = client.post(session_path + "/commands", json=body, headers=owner)
@@ -226,6 +244,124 @@ def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_conso
     )
     assert client.get(session_path, headers=owner).json() == before
     assert client.get(path, headers=owner).json() == report
+
+
+@pytest.mark.parametrize("mode", ["manual", "autonomous"])
+def test_b22_fixture_review_binds_diff_and_retains_rejection(fixture_console, mode):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(
+        SESSIONS, json={**payload, "scope": {**payload["scope"], "mode": mode}}, headers=owner
+    )
+    page = f"{SESSIONS}/{created.json()['session_id']}/verification-report"
+    report = client.get(page, headers=owner).json()
+    candidate = report["candidate"]
+    assert candidate["diff"].startswith("diff --git ")
+    assert (
+        hashlib.sha256(candidate["diff"].encode()).hexdigest() == report["identity"]["patch_sha256"]
+    )
+    assert candidate["paths"] == ["fixtures/summary.py", "generated_tests/test_example.py"]
+    assert candidate["insertions"] == 5
+    assert candidate["deletions"] == 1
+    assert report["review"] == {"can_reject": True, "rejection": None}
+    rejection = {
+        "patch_sha256": report["identity"]["patch_sha256"],
+        "expected_revision": 1,
+        "reason": "  Review <example> output first.  ",
+    }
+    command = page + "/rejection"
+    assert (
+        client.post(
+            command, headers=owner, json={**rejection, "patch_sha256": "0" * 64}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(command, headers=owner, json={**rejection, "expected_revision": 2}).status_code
+        == 409
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [
+            pool.submit(client.post, command, headers=owner, json=rejection) for _ in range(2)
+        ]
+        results = [request.result() for request in requests]
+    assert [result.status_code for result in results] == [200, 200]
+    record = results[0].json()
+    assert results[1].json() == record
+    assert record["reason"] == "Review <example> output first."
+    assert record["rejected_at"] == "2026-12-03T00:00:00Z"
+    assert record["patch_sha256"] == rejection["patch_sha256"]
+    assert client.post(command, headers=owner, json=rejection).json() == record
+    assert (
+        client.post(command, headers=owner, json={**rejection, "reason": "Replace it"}).status_code
+        == 409
+    )
+    restarted = make_client(reopen=True)
+    historical = restarted.get(page, headers=login(restarted)).json()
+    assert historical["eligible"] is False
+    assert historical["review"] == {"can_reject": False, "rejection": record}
+    other = restarted.post(
+        SESSIONS, headers=login(restarted), json={**payload, "request_id": "other"}
+    ).json()
+    other_page = f"{SESSIONS}/{other['session_id']}/verification-report"
+    assert restarted.get(other_page, headers=login(restarted)).json()["review"] == {
+        "can_reject": True,
+        "rejection": None,
+    }
+
+
+@pytest.mark.parametrize("ended_by", ["revocation", "expiry"])
+def test_b22_rejection_requires_current_owner_scope_and_valid_reason(
+    fixture_console, monkeypatch, ended_by
+):
+    make_client, login, payload, now = fixture_console
+    client = make_client()
+    owner = login(client)
+    session = client.post(SESSIONS, json=payload, headers=owner).json()
+    path = f"{SESSIONS}/{session['session_id']}"
+    page = path + "/verification-report"
+    command = page + "/rejection"
+    report = client.get(page, headers=owner).json()
+    body = {
+        "reason": "Needs review",
+        "patch_sha256": report["identity"]["patch_sha256"],
+        "expected_revision": 1,
+    }
+    assert client.post(command, json=body).status_code == 401
+    assert (
+        client.post(command, json=body, headers={**owner, "X-Blue-CSRF": "wrong"}).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            command, json=body, headers={**owner, "Origin": "https://outside.test"}
+        ).status_code
+        == 403
+    )
+    for reason in ("  ", "x" * 301, "bad\x00reason"):
+        assert (
+            client.post(command, json={**body, "reason": reason}, headers=owner).status_code == 422
+        )
+    assert client.post(command, json={**body, "eligible": True}, headers=owner).status_code == 422
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "another-reviewer")
+    assert (
+        client.post(command, json=body, headers=login(client, "another-reviewer")).status_code
+        == 404
+    )
+    if ended_by == "revocation":
+        assert (
+            client.post(path + "/commands", json={"action": "revoke"}, headers=owner).status_code
+            == 200
+        )
+        body["expected_revision"] = 2
+    else:
+        now[0] += timedelta(minutes=20)
+    assert client.post(command, json=body, headers=owner).status_code == 403
+    assert client.get(page, headers=owner).json()["review"] == {
+        "can_reject": False,
+        "rejection": None,
+    }
 
 
 def test_scope_expires_and_revocation_survives_app_recreation(fixture_console):

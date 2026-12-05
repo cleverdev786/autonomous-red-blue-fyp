@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from hashlib import sha256
 
 from schemas.verification import VerificationCheckResult, VerificationCheckStatus
 from services.blue.candidate_repository import CandidateDelta, GeneratedTestDigest
 from services.blue.source_snapshot import BaselineIdentity
 from verification.functional import CHECK_IDS
 
-_GATES = tuple(f"G{index}" for index in range(1, 13))
+FIXTURE_GATE_IDS = tuple(f"G{index}" for index in range(1, 13))
 
 
 class FixtureGateStatus(StrEnum):
@@ -77,12 +78,12 @@ def build_fixture_report(
 ) -> FixtureVerificationReport:
     """Bind fixture observations to an independently supplied candidate record."""
     identity = FixtureEvidenceIdentity.from_candidate(candidate)
-    if type(observations) is not tuple or len(observations) > len(_GATES):
+    if type(observations) is not tuple or len(observations) > len(FIXTURE_GATE_IDS):
         return FixtureVerificationReport(
             identity,
             tuple(
                 FixtureGateResult(gate, FixtureGateStatus.INCONCLUSIVE, "invalid_evidence_batch")
-                for gate in _GATES
+                for gate in FIXTURE_GATE_IDS
             ),
         )
 
@@ -92,7 +93,7 @@ def build_fixture_report(
         if (
             type(observation) is FixtureGateEvidence
             and type(observation.gate) is str
-            and observation.gate in _GATES
+            and observation.gate in FIXTURE_GATE_IDS
         ):
             if observation.gate in evidence:
                 duplicates.add(observation.gate)
@@ -102,15 +103,27 @@ def build_fixture_report(
         FixtureGateResult(gate, FixtureGateStatus.INCONCLUSIVE, "duplicate_evidence")
         if gate in duplicates
         else _gate_result(gate, identity, evidence.get(gate))
-        for gate in _GATES
+        for gate in FIXTURE_GATE_IDS
     )
     return FixtureVerificationReport(identity, gates)
 
 
-def demo_fixture_report() -> FixtureVerificationReport:
-    """Show the strongest synthetic outcome without creating a candidate or running checks."""
-    generated_test = GeneratedTestDigest("generated_tests/test_example.py", "a" * 64)
-    candidate = CandidateDelta(
+def _demo_candidate() -> CandidateDelta:
+    source_path = "fixtures/summary.py"
+    test_path = "generated_tests/test_example.py"
+    test_source = (
+        b"from fixtures.summary import summary\n\n"
+        b"def test_summary():\n"
+        b'    assert summary() == "Summary ready"\n'
+    )
+    patch = (
+        f"diff --git a/{source_path} b/{source_path}\n"
+        f"--- a/{source_path}\n+++ b/{source_path}\n"
+        '@@ -1,2 +1,2 @@\n def summary():\n-    return "Summary"\n+    return "Summary ready"\n'
+        f"diff --git a/{test_path} b/{test_path}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{test_path}\n@@ -0,0 +1,4 @@\n"
+    ).encode() + b"".join(b"+" + line for line in test_source.splitlines(keepends=True))
+    return CandidateDelta(
         branch_ref="refs/heads/blue/fixture/example",
         baseline=BaselineIdentity(
             target_id="blue-fixture",
@@ -125,12 +138,20 @@ def demo_fixture_report() -> FixtureVerificationReport:
         base_commit="7" * 40,
         base_tree="2" * 40,
         tree="8" * 40,
-        paths=(generated_test.path,),
-        insertions=1,
-        deletions=0,
-        patch=b"synthetic patch identity for the Blue demo",
-        generated_tests=(generated_test,),
+        paths=(source_path, test_path),
+        insertions=5,
+        deletions=1,
+        patch=patch,
+        generated_tests=(GeneratedTestDigest(test_path, sha256(test_source).hexdigest()),),
     )
+
+
+DEMO_FIXTURE_CANDIDATE = _demo_candidate()
+
+
+def demo_fixture_report() -> FixtureVerificationReport:
+    """Show the strongest synthetic outcome without staging a candidate or running checks."""
+    candidate = DEMO_FIXTURE_CANDIDATE
     identity = FixtureEvidenceIdentity.from_candidate(candidate)
     checks = tuple(
         VerificationCheckResult(
@@ -147,7 +168,7 @@ def demo_fixture_report() -> FixtureVerificationReport:
             FixtureGateEvidence(
                 gate, identity, FixtureGateStatus.FIXTURE_PASS, checks if gate == "G9" else ()
             )
-            for gate in _GATES
+            for gate in FIXTURE_GATE_IDS
         ),
     )
 

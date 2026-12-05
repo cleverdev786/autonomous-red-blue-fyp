@@ -11,9 +11,11 @@ from uuid import UUID, uuid4
 
 from schemas.blue_team import (
     BlueFixtureCommand,
+    BlueFixtureRejection,
     BlueFixtureSession,
     BlueFixtureSessionStatus,
     CreateBlueFixtureSession,
+    RejectBlueFixtureCandidate,
 )
 
 
@@ -63,6 +65,13 @@ class BlueFixtureSessions:
                     CREATE TABLE revocations (
                         session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
                         revoked_at TEXT NOT NULL
+                    );
+                    CREATE TABLE fixture_rejections (
+                        session_id TEXT NOT NULL REFERENCES sessions(session_id),
+                        patch_sha256 TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        rejected_at TEXT NOT NULL,
+                        PRIMARY KEY (session_id, patch_sha256)
                     );
                 """)
         except BaseException:
@@ -157,6 +166,66 @@ class BlueFixtureSessions:
                 )
             elif command.action != "check_scope":
                 raise BlueFixtureDenied("operation_denied")
+
+    @staticmethod
+    def _review_available(db: sqlite3.Connection) -> bool:
+        # Previously opened fixture stores remain readable without a schema migration.
+        return (
+            db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fixture_rejections'"
+            ).fetchone()
+            is not None
+        )
+
+    @staticmethod
+    def _rejection(
+        db: sqlite3.Connection, session_id: UUID, patch_sha256: str
+    ) -> BlueFixtureRejection | None:
+        row = db.execute(
+            """SELECT patch_sha256, reason, rejected_at FROM fixture_rejections
+               WHERE session_id = ? AND patch_sha256 = ?""",
+            (str(session_id), patch_sha256),
+        ).fetchone()
+        return BlueFixtureRejection.model_validate(dict(row)) if row is not None else None
+
+    def review(
+        self, operator: str, session_id: UUID, patch_sha256: str
+    ) -> tuple[bool, BlueFixtureRejection | None]:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            view = self._status(self._session_row(db, operator, session_id), self._clock())
+            if not self._review_available(db):
+                return False, None
+            rejection = self._rejection(db, session_id, patch_sha256)
+            return view.status == "active" and rejection is None, rejection
+
+    def reject_candidate(
+        self,
+        operator: str,
+        session_id: UUID,
+        patch_sha256: str,
+        command: RejectBlueFixtureCandidate,
+    ) -> BlueFixtureRejection:
+        with self._authorized_transaction(
+            operator, session_id, expected_revision=command.expected_revision
+        ) as (db, _, now):
+            if command.patch_sha256 != patch_sha256:
+                raise BlueFixtureDenied("stale_candidate")
+            if not self._review_available(db):
+                raise BlueFixtureDenied("review_unavailable")
+            previous = self._rejection(db, session_id, patch_sha256)
+            if previous is not None:
+                if previous.reason != command.reason:
+                    raise BlueFixtureDenied("rejection_conflict")
+                return previous
+            db.execute(
+                """INSERT INTO fixture_rejections (session_id, patch_sha256, reason, rejected_at)
+                   VALUES (?, ?, ?, ?)""",
+                (str(session_id), patch_sha256, command.reason, now.isoformat()),
+            )
+            return BlueFixtureRejection(
+                patch_sha256=patch_sha256, reason=command.reason, rejected_at=now
+            )
 
     @staticmethod
     def _session_row(db: sqlite3.Connection, operator: str, session_id: UUID) -> sqlite3.Row:

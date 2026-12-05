@@ -666,7 +666,7 @@ Fixture results stay outside the operational report store and satisfy zero candi
 
 #### Fixture-backed demo sequencing
 
-**Owner approved 2026-12-05.** Freeze B18 infrastructure expansion. The interim FYP milestone is one fixture-backed defensive review flow in the existing Blue dashboard. The following order applies only to the listed fixture implementation slices. All operational dependencies, phase exits and completion criteria still apply. Authorize each task separately. Only the B19 projection and server-side acceptance denial tests are currently authorized.
+**Owner approved 2026-12-05.** Freeze B18 infrastructure expansion. The interim FYP milestone is one fixture-backed defensive review flow in the existing Blue dashboard. The following order applies only to the listed fixture implementation slices. All operational dependencies, phase exits and completion criteria still apply. Authorize each task separately. The B19 projection and denial tests, the B20 fixture risk assessment and the B22 fixture review and rejection slice received separate authorizations.
 
 1. **B19 → B20, B22, B26.** Project the report first, then add fixture risk explanations, rejection, and family-independent attempt limits and unresolved reasons. The family-independent part of B26 may precede B24–B25. Full B26 acceptance retains its prerequisites.
 2. **Read-only B50–B52**, followed by fixture portions of **B54–B55 and B60–B63**. Use existing session, monitoring, coverage and investigation reads, and show fixture diff, report and results states. The read-only slices may precede integrated workflow and approval work. Run browser/accessibility and offline regression and denial checks against available surfaces. B62 remains deferred in full. Show unavailable operational measurements as N/A.
@@ -696,7 +696,13 @@ Keep fixture records isolated and clearly identified at the API and UI. `fixture
 
 **Likely areas:** services/blue/remediation_policy.py, config/blue/policy.json.
 
-**Evidence:** pending.
+**Fixture slice (2026-12-05).** The [fixture risk policy](../../services/blue/remediation_policy.py) applies the existing five ordinal factors to preclassified inputs. The highest score determines low, medium or high. It returns ordered factor scores and explanations under `blue-fixture-risk-v1`, independently of vulnerability severity. A missing or invalid factor, an invalid report or any unsatisfied fixture gate leaves risk unassessed. The existing owner-scoped demo report displays a preset medium-risk example and its contributing factors. Fixture risk confers zero gate credit or acceptance authority.
+
+**Fixture verification.** The [policy tests](../../tests/test_blue_remediation_policy.py) and report API tests covered maximum-factor scoring, unknown and invalid ordinals, severity independence, malformed reports and status values, unsatisfied gates, and denial of operational acceptance in both fixture modes. The final focused Python run passed 60 tests. All 11 frontend checks, the production build, Ruff lint and formatting for changed Python files, and `git diff --check` passed. Firefox verified the five factor explanations, version and acceptance block at 480 and 1200 pixels with zero axe violations in the report panel.
+
+**Broader offline regression.** The isolated wrapper with B07 tooling reported 788 passes, five live opt-in skips and eleven deselections for replay or Compose cases. That run started before the final malformed-status validation change, which passed in the final focused run.
+
+**Remaining operational acceptance.** The owner accepted the fixture slice on 2026-12-05. The demo uses preset classifications. Measurable factor thresholds still require qualification on independent candidate evidence, and the operational policy version and reasons must be persisted with a verified report. G1–G12 remain mandatory. B20 remains open.
 
 ### B21 — Candidate-bound approval
 - [ ] **Complete**
@@ -726,7 +732,15 @@ Keep fixture records isolated and clearly identified at the API and UI. `fixture
 
 **Likely areas:** frontend blue PatchReview/VerificationReport, blue_operator.py.
 
-**Evidence:** pending.
+**Fixture slice (2026-12-05).** The existing fixture report shows a read-only unified diff, file list and line counts. The displayed diff has the same SHA-256 as the fixture report identity. The session owner can reject that exact fixture patch while the grant is active. The server binds the bounded reason to the fixture session and patch digest and stores it with a timestamp in the owned SQLite store. Identical submissions return the original record, and a different reason cannot replace it. Rejection survives reload and store reopen while the fixture directory is retained. Earlier fixture stores without a rejection table remain readable with rejection unavailable.
+
+**Fixture verification.** The new API and frontend checks failed before the feature existed. The focused Python run passed 88 tests. Coverage includes owner, Origin and CSRF checks, bounded reason input, stale revision and patch digest, expired and revoked grants, concurrent replay, cross-session isolation and store reopen. Both fixture modes still deny acceptance and retry. Git parsed the displayed diff as a one-line replacement and a four-line generated artifact addition.
+
+All 11 frontend checks, the production build, Ruff lint and formatting for changed Python files, and `git diff --check` passed. Firefox verified the diff layout at 480 and 1200 pixels, keyboard rejection and focus, literal rendering of markup in the reason, and the saved reason after reload. The report panel had zero axe violations in the verified rejection state.
+
+**Broader offline regression.** The isolated wrapper with B07 tooling reported 792 passes, five live opt-in skips and eleven deselections for replay or Compose cases. A disposable store created with the previous schema remained readable and denied rejection without changing its tables. No operational gate credit was recorded.
+
+**Remaining operational acceptance.** Operational review still requires a qualified candidate and report, all G1–G12, and B21 candidate-bound approval with the applicable risk and justification. Operational actions still require current authorization. Retry remains unavailable in the fixture and awaits the B26 strategy, distinct-attempt and budget controls. B22 remains open.
 
 > Checkpoint after B22: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 

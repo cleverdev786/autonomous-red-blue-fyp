@@ -18,9 +18,20 @@ export type FixtureStatus = {
 };
 const gateStatuses = ["fixture_pass", "failed", "inconclusive", "blocked", "cancelled"] as const;
 type FixtureGateStatus = typeof gateStatuses[number];
+const riskLevels = ["low", "medium", "high"] as const;
+type FixtureRejection = { patch_sha256: string; reason: string; rejected_at: string };
 export type FixtureVerificationReport = {
   fixture_only: true;
   eligible: false;
+  candidate: { paths: string[]; insertions: number; deletions: number; diff: string };
+  review: { can_reject: boolean; rejection: FixtureRejection | null };
+  patch_risk: {
+    level: typeof riskLevels[number] | null;
+    policy_version: string;
+    factors: { dimension: string; score: number | null; reason: string }[];
+    blocking_gates: string[];
+    verification_issue: string | null;
+  };
   identity: {
     baseline: { target_id: typeof FIXTURE_TARGET; tree: string };
     branch_ref: string;
@@ -70,6 +81,12 @@ export async function readFixtureSession(id: string, signal?: AbortSignal): Prom
   return fixtureStatus(await requestJson<unknown>(`${SESSIONS}/${encodeURIComponent(id)}`, { signal }));
 }
 
+function isFixtureRejection(value: unknown, patch: string): value is FixtureRejection {
+  const record = value as Partial<FixtureRejection> | null;
+  return record?.patch_sha256 === patch && typeof record.reason === "string" &&
+    typeof record.rejected_at === "string" && Number.isFinite(Date.parse(record.rejected_at));
+}
+
 export async function readFixtureVerificationReport(
   id: string, signal?: AbortSignal,
 ): Promise<FixtureVerificationReport> {
@@ -77,10 +94,24 @@ export async function readFixtureVerificationReport(
     `${SESSIONS}/${encodeURIComponent(id)}/verification-report`, { signal },
   );
   const identity = report?.identity;
+  const risk = report?.patch_risk;
+  const candidate = report?.candidate;
+  const review = report?.review;
   if (report?.fixture_only !== true || report.eligible !== false ||
+      !candidate || !Array.isArray(candidate.paths) || candidate.paths.some(path => typeof path !== "string") ||
+      !Number.isSafeInteger(candidate.insertions) || candidate.insertions < 0 ||
+      !Number.isSafeInteger(candidate.deletions) || candidate.deletions < 0 || typeof candidate.diff !== "string" ||
+      typeof review?.can_reject !== "boolean" ||
+      !risk || (risk.level !== null && !riskLevels.includes(risk.level)) ||
+      typeof risk.policy_version !== "string" || !Array.isArray(risk.factors) || risk.factors.length !== 5 ||
+      risk.factors.some(factor => typeof factor?.dimension !== "string" ||
+        (factor.score !== null && ![0, 1, 2].includes(factor.score)) || typeof factor.reason !== "string") ||
+      !Array.isArray(risk.blocking_gates) || risk.blocking_gates.some(gate => typeof gate !== "string") ||
+      (risk.verification_issue !== null && typeof risk.verification_issue !== "string") ||
       identity?.baseline?.target_id !== FIXTURE_TARGET || typeof identity.baseline.tree !== "string" ||
       typeof identity.branch_ref !== "string" || typeof identity.candidate_tree !== "string" ||
       typeof identity.patch_sha256 !== "string" || !Array.isArray(identity.generated_tests) ||
+      (review.rejection !== null && (review.can_reject || !isFixtureRejection(review.rejection, identity.patch_sha256))) ||
       identity.generated_tests.some(test => typeof test?.path !== "string" || typeof test.sha256 !== "string") ||
       !Array.isArray(report.gates) || report.gates.length !== 12 ||
       report.gates.some((gate, index) => gate?.gate !== `G${index + 1}` ||
@@ -100,6 +131,18 @@ async function command(path: string, body: object, signal?: AbortSignal): Promis
     headers: { "Content-Type": "application/json", "X-Blue-CSRF": token.csrf_token },
     body: JSON.stringify(body),
   });
+}
+
+export async function rejectFixtureCandidate(
+  id: string, revision: number, patch: string, reason: string, signal?: AbortSignal,
+): Promise<FixtureRejection> {
+  const record = await command(`${SESSIONS}/${encodeURIComponent(id)}/verification-report/rejection`, {
+    expected_revision: revision, patch_sha256: patch, reason,
+  }, signal);
+  if (!isFixtureRejection(record, patch)) {
+    throw new ApiRequestError("schema", "Blue fixture API returned an invalid rejection.");
+  }
+  return record;
 }
 
 export async function createFixtureSession(

@@ -4,7 +4,8 @@
   gap: .75rem;
 }
 
-.blue-fixture-form select {
+.blue-fixture-form select,
+.blue-fixture-form textarea {
   min-height: 44px;
   padding-inline: .75rem;
   border: 1px solid var(--color-border);
@@ -34,3 +35,23 @@
 .blue-fixture-details dd,
 .blue-fixture-list a { overflow-wrap: anywhere; }
 .blue-fixture-list li { padding-block: .5rem; }
+
+.blue-fixture-form textarea {
+  width: min(100%, 40rem);
+  padding-block: .5rem;
+  resize: vertical;
+}
+
+.blue-fixture-diff {
+  max-width: 100%;
+  overflow: auto;
+  padding: .75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+
+.blue-fixture-paths,
+.blue-fixture-reason { overflow-wrap: anywhere; }
+.blue-fixture-reason { white-space: pre-wrap; }
