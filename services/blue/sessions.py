@@ -15,8 +15,23 @@ from schemas.blue_team import (
     BlueFixtureSession,
     BlueFixtureSessionStatus,
     CreateBlueFixtureSession,
+    FixtureAttempt,
+    FixtureAttemptHistory,
+    FixtureAttemptResult,
+    FixtureCaseEvent,
+    FixtureUnresolved,
+    FixtureUnresolvedCode,
     RejectBlueFixtureCandidate,
 )
+
+DEMO_FIXTURE_ROOT_CAUSE = "demo-fixture-review"
+UNRESOLVED_GUIDANCE: dict[FixtureUnresolvedCode, str] = {
+    "unsupported": "Refer the unsupported source pattern for manual remediation review.",
+    "ambiguous": "Review the source evidence to establish a single root cause.",
+    "no_supported_alternative": "Refer the case for manual remediation review.",
+    "budget_exhausted": "Review the retained attempts with the operator.",
+    "inconclusive": "Review the missing verification evidence with the operator.",
+}
 
 
 class BlueFixtureDenied(Exception):
@@ -72,6 +87,12 @@ class BlueFixtureSessions:
                         reason TEXT NOT NULL,
                         rejected_at TEXT NOT NULL,
                         PRIMARY KEY (session_id, patch_sha256)
+                    );
+                    CREATE TABLE fixture_attempt_histories (
+                        session_id TEXT NOT NULL REFERENCES sessions(session_id),
+                        root_cause_id TEXT NOT NULL,
+                        history TEXT NOT NULL,
+                        PRIMARY KEY (session_id, root_cause_id)
                     );
                 """)
         except BaseException:
@@ -168,11 +189,11 @@ class BlueFixtureSessions:
                 raise BlueFixtureDenied("operation_denied")
 
     @staticmethod
-    def _review_available(db: sqlite3.Connection) -> bool:
+    def _has_table(db: sqlite3.Connection, name: str) -> bool:
         # Previously opened fixture stores remain readable without a schema migration.
         return (
             db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fixture_rejections'"
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
             ).fetchone()
             is not None
         )
@@ -188,16 +209,103 @@ class BlueFixtureSessions:
         ).fetchone()
         return BlueFixtureRejection.model_validate(dict(row)) if row is not None else None
 
+    @staticmethod
+    def _attempt_history(
+        db: sqlite3.Connection, session_id: UUID, root_cause_id: str
+    ) -> FixtureAttemptHistory | None:
+        row = db.execute(
+            """SELECT history FROM fixture_attempt_histories
+               WHERE session_id = ? AND root_cause_id = ?""",
+            (str(session_id), root_cause_id),
+        ).fetchone()
+        return FixtureAttemptHistory.model_validate_json(row["history"]) if row else None
+
+    @staticmethod
+    def _save_attempt_history(
+        db: sqlite3.Connection, session_id: UUID, history: FixtureAttemptHistory
+    ) -> None:
+        db.execute(
+            """INSERT INTO fixture_attempt_histories VALUES (?, ?, ?)
+               ON CONFLICT (session_id, root_cause_id) DO UPDATE SET history = excluded.history""",
+            (str(session_id), history.root_cause_id, history.model_dump_json()),
+        )
+
+    def read_attempt_history(
+        self, operator: str, session_id: UUID, root_cause_id: str
+    ) -> FixtureAttemptHistory | None:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            self._session_row(db, operator, session_id)
+            if not self._has_table(db, "fixture_attempt_histories"):
+                return None
+            return self._attempt_history(db, session_id, root_cause_id)
+
+    def record_case_event(
+        self, operator: str, session_id: UUID, event: FixtureCaseEvent
+    ) -> FixtureAttemptHistory:
+        with self._authorized_transaction(operator, session_id) as (db, _, now):
+            if event.root_cause_id == DEMO_FIXTURE_ROOT_CAUSE:
+                raise BlueFixtureDenied("reserved_fixture_case")
+            if not self._has_table(db, "fixture_attempt_histories"):
+                raise BlueFixtureDenied("attempt_history_unavailable")
+            return self._record_case_event(db, session_id, event, now)
+
+    def _record_case_event(
+        self, db: sqlite3.Connection, session_id: UUID, event: FixtureCaseEvent, now: datetime
+    ) -> FixtureAttemptHistory:
+        history = self._attempt_history(db, session_id, event.root_cause_id)
+        result = event.result
+        attempts = history.attempts if history is not None else ()
+        if isinstance(result, FixtureAttemptResult) and any(
+            item.patch_sha256 == result.patch_sha256 for item in attempts
+        ):
+            raise BlueFixtureDenied("duplicate_diff")
+        if history is not None and history.unresolved is not None:
+            if history.unresolved.code == result and history.attempt_limit == event.attempt_limit:
+                return history
+            raise BlueFixtureDenied(history.unresolved.code)
+        if history is not None and history.attempt_limit != event.attempt_limit:
+            raise BlueFixtureDenied("attempt_budget_conflict")
+
+        reason: FixtureUnresolvedCode | None
+        if isinstance(result, FixtureAttemptResult):
+            attempts += (FixtureAttempt(**result.model_dump(), recorded_at=now),)
+            reason = None
+            if result.outcome == "inconclusive":
+                reason = "inconclusive"
+            elif len(attempts) >= event.attempt_limit:
+                reason = "budget_exhausted"
+            elif not result.has_supported_alternative:
+                reason = "no_supported_alternative"
+        else:
+            reason = result
+
+        updated = FixtureAttemptHistory(
+            root_cause_id=event.root_cause_id,
+            attempt_limit=event.attempt_limit,
+            attempts=attempts,
+            unresolved=(
+                FixtureUnresolved(code=reason, guidance=UNRESOLVED_GUIDANCE[reason])
+                if reason is not None
+                else None
+            ),
+        )
+        self._save_attempt_history(db, session_id, updated)
+        return updated
+
     def review(
         self, operator: str, session_id: UUID, patch_sha256: str
-    ) -> tuple[bool, BlueFixtureRejection | None]:
+    ) -> tuple[bool, BlueFixtureRejection | None, FixtureAttemptHistory | None]:
         with self._connect() as db:
             db.execute("BEGIN")
             view = self._status(self._session_row(db, operator, session_id), self._clock())
-            if not self._review_available(db):
-                return False, None
+            if not self._has_table(db, "fixture_rejections"):
+                return False, None, None
             rejection = self._rejection(db, session_id, patch_sha256)
-            return view.status == "active" and rejection is None, rejection
+            if not self._has_table(db, "fixture_attempt_histories"):
+                return False, rejection, None
+            history = self._attempt_history(db, session_id, DEMO_FIXTURE_ROOT_CAUSE)
+            return view.status == "active" and rejection is None, rejection, history
 
     def reject_candidate(
         self,
@@ -211,17 +319,33 @@ class BlueFixtureSessions:
         ) as (db, _, now):
             if command.patch_sha256 != patch_sha256:
                 raise BlueFixtureDenied("stale_candidate")
-            if not self._review_available(db):
+            if not self._has_table(db, "fixture_rejections"):
                 raise BlueFixtureDenied("review_unavailable")
             previous = self._rejection(db, session_id, patch_sha256)
             if previous is not None:
                 if previous.reason != command.reason:
                     raise BlueFixtureDenied("rejection_conflict")
                 return previous
+            if not self._has_table(db, "fixture_attempt_histories"):
+                raise BlueFixtureDenied("review_unavailable")
             db.execute(
                 """INSERT INTO fixture_rejections (session_id, patch_sha256, reason, rejected_at)
                    VALUES (?, ?, ?, ?)""",
                 (str(session_id), patch_sha256, command.reason, now.isoformat()),
+            )
+            self._record_case_event(
+                db,
+                session_id,
+                FixtureCaseEvent(
+                    root_cause_id=DEMO_FIXTURE_ROOT_CAUSE,
+                    attempt_limit=3,
+                    result=FixtureAttemptResult(
+                        patch_sha256=patch_sha256,
+                        outcome="rejected",
+                        has_supported_alternative=False,
+                    ),
+                ),
+                now,
             )
             return BlueFixtureRejection(
                 patch_sha256=patch_sha256, reason=command.reason, rejected_at=now

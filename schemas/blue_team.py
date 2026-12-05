@@ -11,6 +11,7 @@ from pydantic import (
     StrictBool,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 from schemas.common import Identifier
@@ -85,3 +86,56 @@ class BlueFixtureRejection(BaseModel):
     patch_sha256: FixturePatchDigest
     reason: FixtureRejectionReason
     rejected_at: AwareDatetime
+
+
+FixtureAttemptLimit = Annotated[int, Field(strict=True, ge=0, le=3)]
+FixtureUnresolvedCode = Literal[
+    "unsupported", "ambiguous", "no_supported_alternative", "budget_exhausted", "inconclusive"
+]
+
+
+class FixtureAttemptResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    patch_sha256: FixturePatchDigest
+    outcome: Literal["rejected", "failed", "inconclusive"]
+    has_supported_alternative: StrictBool
+
+
+class FixtureAttempt(FixtureAttemptResult):
+    recorded_at: AwareDatetime
+
+
+class FixtureUnresolved(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: FixtureUnresolvedCode
+    guidance: str
+
+
+class FixtureAttemptHistory(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    fixture_only: Literal[True] = True
+    root_cause_id: Identifier
+    attempt_limit: FixtureAttemptLimit
+    attempts: tuple[FixtureAttempt, ...] = Field(default=(), max_length=3)
+    unresolved: FixtureUnresolved | None = None
+
+
+class FixtureCaseEvent(BaseModel):
+    """An inert outcome from a trusted fixture producer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    root_cause_id: Identifier
+    attempt_limit: FixtureAttemptLimit
+    result: FixtureAttemptResult | Literal["unsupported", "ambiguous", "budget_exhausted"]
+
+    @model_validator(mode="after")
+    def validate_budget_event(self) -> "FixtureCaseEvent":
+        if (self.attempt_limit == 0 and isinstance(self.result, FixtureAttemptResult)) or (
+            self.attempt_limit != 0 and self.result == "budget_exhausted"
+        ):
+            raise ValueError("Record a zero budget without a candidate attempt.")
+        return self

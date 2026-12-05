@@ -82,6 +82,34 @@ def test_authorized_fixture_session_survives_app_recreation(fixture_console):
     assert replay.json() == session
 
 
+def test_b26_rejection_retains_the_demo_attempt_and_stops(fixture_console):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    session = client.post(SESSIONS, headers=owner, json=payload).json()
+    page = f"{SESSIONS}/{session['session_id']}/verification-report"
+    report = client.get(page, headers=owner).json()
+    assert report["attempt_history"] is None
+    command = {
+        "patch_sha256": report["identity"]["patch_sha256"],
+        "expected_revision": 1,
+        "reason": "Decline the fixture candidate.",
+    }
+    rejection = client.post(page + "/rejection", headers=owner, json=command)
+    assert rejection.status_code == 200
+    assert client.post(page + "/rejection", headers=owner, json=command).json() == rejection.json()
+
+    restarted = make_client(reopen=True)
+    history = restarted.get(page, headers=login(restarted)).json()["attempt_history"]
+    assert history["fixture_only"] is True
+    assert history["unresolved"]["code"] == "no_supported_alternative"
+    assert len(history["attempts"]) == 1
+    attempt = history["attempts"][0]
+    assert attempt["patch_sha256"] == command["patch_sha256"]
+    assert attempt["outcome"] == "rejected"
+    assert attempt["recorded_at"] == rejection.json()["rejected_at"]
+
+
 def test_reads_report_persisted_scope_and_never_create_work(fixture_console):
     make_client, login, payload, now = fixture_console
     client = make_client()

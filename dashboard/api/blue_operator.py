@@ -189,7 +189,7 @@ def register_blue_fixture_operator(
             return error(403, "invalid_origin")
         candidate = DEMO_FIXTURE_CANDIDATE
         try:
-            can_reject, rejection = sessions.review(
+            can_reject, rejection, attempt_history = sessions.review(
                 request.state.local_operator, session_id, candidate.patch_sha256
             )
         except BlueFixtureDenied as denied:
@@ -219,6 +219,7 @@ def register_blue_fixture_operator(
                     "diff": candidate.patch.decode(),
                 },
                 "review": {"can_reject": can_reject, "rejection": jsonable_encoder(rejection)},
+                "attempt_history": jsonable_encoder(attempt_history),
                 "patch_risk": jsonable_encoder(patch_risk),
                 "identity": jsonable_encoder(report.identity),
                 "gates": [
