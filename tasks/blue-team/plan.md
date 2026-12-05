@@ -5,6 +5,9 @@
 **Current status.** The owner [signed off B07](qualification-results.md#final-signoff) on 2026-12-03. Phase 0 is complete, including B05 benign verifier feasibility and provisioning qualification for Linux AMD64. B10–B13 are complete under the [offline foundation exception](todo.md#offline-foundation-sequencing-exception), and B14–B17 are complete. The approved [B19 offline sequencing exception](todo.md#b19-offline-sequencing-exception) allows separately authorized fixture-only report work before B18 closes. B18, G8 and B19 remain open. Actual candidate acceptance still requires all G1–G12, and B30 requires separate authorization.
 
 ## Strategy
+
+**Owner-approved sequencing correction (2026-12-05).** The [B14/B15 protected confirmation provenance follow-up](todo.md#b14b15-follow-up--protected-confirmation-provenance) is a prerequisite for B18 operational acceptance. It brings forward one protected association between a genuine Red receipt and its exact authorized Blue baseline. Full B34 and B35 retain their downstream dependencies. Operational confirmation and protected dynamic observation require separate authorization and evidence under the existing G1–G12 policy.
+
 Deliver vertical slices through authenticated application seam, durable state, real role behavior and read model/UI, starting with one genuine remediation path. Select first family after qualification (provisional preference: SQL injection if driver pattern qualifies); no hardcoded file answer. Security and tests included from first slice, not bolted on later. Keep five logical roles, local deterministic tooling, one central coordinator, one heavy candidate runtime, independent target Git and trusted verification. Reuse existing interfaces where proven; do not generalize Red-specific queue or rewrite Red for convenience.
 
 | Phase | Tasks | Exit gate |

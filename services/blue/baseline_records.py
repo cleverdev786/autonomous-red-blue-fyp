@@ -3,12 +3,16 @@
 import os
 import stat
 from dataclasses import dataclass
+from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import UUID
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from agents.blue.contracts import ConfirmedRouteFinding
+from schemas.red_team import RedScopeReference
 from services.blue.source_snapshot import BaselineIdentity, SnapshotBlocked
 
 _RECORD_LIMIT = 4096
@@ -24,6 +28,41 @@ class BaselineRecord:
 
 
 _RECORD = TypeAdapter(BaselineRecord)
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmationObservation:
+    """Execution provenance written by a separately trusted collector."""
+
+    origin: RedScopeReference
+    before: BaselineRecord
+    after: BaselineRecord
+    observed_from: datetime
+    observed_through: datetime
+    expires_at: datetime
+    receipt_sha256: str
+    artifact_sha256: str
+
+    @property
+    def sha256(self) -> str:
+        return sha256(_OBSERVATION.dump_json(self)).hexdigest()
+
+
+_OBSERVATION = TypeAdapter(ConfirmationObservation)
+
+
+class ConfirmationBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    finding: ConfirmedRouteFinding
+    origin: RedScopeReference
+    baseline_started_at: str
+    receipt_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    artifact_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    observation_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    observed_from: AwareDatetime
+    observed_through: AwareDatetime
+    expires_at: AwareDatetime
 
 
 class ProtectedBaselines:
@@ -53,6 +92,24 @@ class ProtectedBaselines:
 
     def get(self, scope_id: UUID, confirmation_id: UUID) -> BaselineRecord | None:
         path = self._path(scope_id, confirmation_id)
+        data = self._read(path)
+        if data is None:
+            return None
+        try:
+            record = _RECORD.validate_json(data, strict=True)
+            record.identity.validate()
+            if (
+                record.scope_id == scope_id
+                and record.confirmation_id == confirmation_id
+                and _RECORD.dump_json(record) == data
+            ):
+                return record
+        except ValidationError:
+            pass
+        raise SnapshotBlocked("baseline_record_integrity")
+
+    @staticmethod
+    def _read(path: Path) -> bytes | None:
         try:
             descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
@@ -70,23 +127,70 @@ class ProtectedBaselines:
                 ):
                     raise SnapshotBlocked("baseline_record_integrity")
                 data = stream.read(_RECORD_LIMIT + 1)
-            record = _RECORD.validate_json(data, strict=True)
-            record.identity.validate()
-            if (
-                record.scope_id == scope_id
-                and record.confirmation_id == confirmation_id
-                and _RECORD.dump_json(record) == data
-            ):
-                return record
-        except (OSError, ValidationError):
-            pass
-        raise SnapshotBlocked("baseline_record_integrity")
+                if len(data) != info.st_size:
+                    raise SnapshotBlocked("baseline_record_integrity")
+                return data
+        except OSError:
+            raise SnapshotBlocked("baseline_record_integrity") from None
 
     def put(self, record: BaselineRecord) -> None:
         path = self._path(record.scope_id, record.confirmation_id)
         record.identity.validate()
         payload = _RECORD.dump_json(record)
-        if len(payload) > _RECORD_LIMIT or not record.source_mount.is_absolute():
+        if not record.source_mount.is_absolute():
+            raise SnapshotBlocked("invalid_baseline_record")
+        self._put(path, payload, "baseline_record_conflict")
+
+    def get_observation(self, baseline: BaselineRecord) -> ConfirmationObservation | None:
+        """Read a protected collector artifact. This store provides no producer."""
+        path = self._path(baseline.scope_id, baseline.confirmation_id)
+        data = self._read(path.with_suffix(".observation.json"))
+        if data is None:
+            return None
+        try:
+            observed = _OBSERVATION.validate_json(data, strict=True)
+        except ValidationError:
+            raise SnapshotBlocked("confirmation_observation_integrity") from None
+        if _OBSERVATION.dump_json(observed) != data:
+            raise SnapshotBlocked("confirmation_observation_integrity")
+        return observed
+
+    def get_confirmation(self, baseline: BaselineRecord) -> ConfirmationBinding | None:
+        path = self._path(baseline.scope_id, baseline.confirmation_id)
+        data = self._read(path.with_suffix(".confirmation.json"))
+        if data is None:
+            return None
+        try:
+            binding = ConfirmationBinding.model_validate_json(data)
+        except ValidationError:
+            raise SnapshotBlocked("confirmation_binding_integrity") from None
+        if binding.model_dump_json().encode() != data:
+            raise SnapshotBlocked("confirmation_binding_integrity")
+        self._check_binding(baseline, binding)
+        return binding
+
+    def put_confirmation(self, baseline: BaselineRecord, binding: ConfirmationBinding) -> None:
+        path = self._path(baseline.scope_id, baseline.confirmation_id)
+        self._check_binding(baseline, binding)
+        self._put(
+            path.with_suffix(".confirmation.json"),
+            binding.model_dump_json().encode(),
+            "confirmation_binding_conflict",
+        )
+
+    def _check_binding(self, baseline: BaselineRecord, binding: ConfirmationBinding) -> None:
+        finding = binding.finding
+        if (
+            finding.scope_id != baseline.scope_id
+            or finding.confirmation_id != baseline.confirmation_id
+            or finding.baseline != baseline.identity
+            or binding.baseline_started_at != baseline.started_at
+            or self.get(baseline.scope_id, baseline.confirmation_id) != baseline
+        ):
+            raise SnapshotBlocked("confirmation_baseline_mismatch")
+
+    def _put(self, path: Path, payload: bytes, conflict: str) -> None:
+        if len(payload) > _RECORD_LIMIT:
             raise SnapshotBlocked("invalid_baseline_record")
         with NamedTemporaryFile(dir=self._root, prefix=".baseline-") as staging:
             staging.write(payload)
@@ -96,8 +200,8 @@ class ProtectedBaselines:
             try:
                 os.link(staging.name, path)
             except FileExistsError:
-                if self.get(record.scope_id, record.confirmation_id) != record:
-                    raise SnapshotBlocked("baseline_record_conflict") from None
+                if self._read(path) != payload:
+                    raise SnapshotBlocked(conflict) from None
             directory = os.open(self._root, os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 os.fsync(directory)

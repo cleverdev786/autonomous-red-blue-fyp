@@ -490,6 +490,16 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Extension regression.** The full offline suite passed 621 tests with four opt-in lab skips. Ruff lint, Ruff format and `git diff --check` passed.
 
+#### B14/B15 follow-up — Protected confirmation provenance
+
+**Approved sequencing (2026-12-05).** Bring forward the evidence association required for B18 operational acceptance. Both B34 and B35 depend on B26, which depends transitively on B18. Their workflow integration stays downstream. This follow-up is limited to the first registered Store SQLAlchemy case and uses the existing Red read interfaces and the protected Blue baseline store.
+
+**Acceptance.** Bind the eligible confirmed Red finding, its registered execution receipt and evidence digest to the contemporaneous protected observation of the exact authorized B14 baseline. Retain one immutable association scoped to the Blue session and confirmation ID, and expose the existing confirmed-finding projection only while authorization and freshness hold. Reject missing, altered, stale, conflicting and unauthorized evidence. Preserve legacy baseline records. Offline fixtures exercise validation and storage and satisfy zero candidate gates.
+
+**Implementation.** The [protected confirmation service](../../services/blue/confirmation.py) reads Red through a read-only store and requires an owner-private, read-only observation record from a separately trusted collector. The observation binds the exact before and after runtime records, the receipt and artifact digests and the validity window. The Blue association retains references and digests. The binder compares the protected observation again before persisting and checks its digest on use. The scope authorization callback and B14 runtime revalidation remain separate controls. This slice provides no operational observation producer.
+
+**Offline verification.** The isolated wrapper with provisioned B07 LibCST passed 176 tests, with two Docker opt-ins skipped. Inert records in temporary Red and Blue stores covered immutable reopen and conflicts, missing and unprotected observations, digest and runtime mismatches, expiry and authorization revocation. Ruff lint, Ruff formatting and `git diff --check` passed. No operational receipts were created.
+
 ### B16 — Candidate scope validator and branch workspace
 - [x] **Complete**
 
@@ -548,7 +558,7 @@ b17_tool_packages=$("$MARS_B07_TOOLS_PYTHON" -c 'import sysconfig; print(sysconf
 ### B18 — Evidence-derived generated security test
 - [ ] **Complete**
 
-**Depends on:** B17. **Reference:** remediation-policy.md; security-design.md.
+**Depends on:** B17. Operational acceptance also requires the [B14/B15 protected confirmation provenance follow-up](#b14b15-follow-up--protected-confirmation-provenance) with genuine evidence. **Reference:** remediation-policy.md; security-design.md.
 
 **Work:** Generate bounded test from qualified template and independent expected outcomes, in generated root.
 
