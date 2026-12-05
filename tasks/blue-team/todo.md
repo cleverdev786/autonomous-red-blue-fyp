@@ -606,6 +606,12 @@ b18_tool_packages=$("$MARS_B07_TOOLS_PYTHON" -c 'import sysconfig; print(sysconf
 
 **Open acceptance.** This run establishes benign runtime isolation for the exact draft and configuration above. The generated artifact was mounted and hashed. Its behavior, the original registered replay, and protected independent evaluation were outside this run. Fresh operational confirmation, qualified evidence-derived test generation and independent baseline-fail/candidate-pass evidence (G8) remain outstanding. No candidate gate was credited. B18, G8 and B19 remain open, and all G1–G12 requirements still apply.
 
+**Defensive specification implementation (2026-12-05).** Candidate staging accepts one independently supplied `sqlalchemy-driver-binding-v1` specification. It checks the exact source site and analysis digest against a fresh read of the scoped confirmed finding. The versioned template accepts two distinct bounded benign driver values in placeholder order. The artifact carries the analysis and specification digests and uses the existing generated-file grant, candidate tree and patch binding, and read-only handoff. The offline fixture option remains available for qualification, and its shared template now checks that compiled placeholders have no prebound values.
+
+**Offline verification.** The isolated wrapper with provisioned B07 LibCST passed 188 focused and regression tests, with two Docker opt-ins skipped. The tests checked deterministic generation and export binding, rejection of replaced receipt and confirmation references and a mismatched site, invalid or unsupported specifications, and incorrect driver bindings. Ruff lint, Ruff formatting and `git diff --check` passed.
+
+**Remaining B18 acceptance.** Fresh operational confirmation and an independent evaluator are still required to validate the regression's connection to the confirmed defect and observe the same artifact fail for the intended reason on the authorized baseline and pass on the exact candidate. Offline tests use synthetic evidence and satisfy zero candidate gates. B18 and G8 remain open under the existing G1–G12 policy.
+
 ### B19 — Independent verification report slice
 - [ ] **Complete**
 

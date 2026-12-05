@@ -1,10 +1,10 @@
 """Typed, read-only contracts for Blue source analysis."""
 
 from hashlib import sha256
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from schemas.common import Identifier, VulnerabilityClass
 from services.blue.source_snapshot import BaselineIdentity
@@ -54,6 +54,22 @@ class SourceSite(_AnalysisModel):
     start_line: int
     end_line: int
     file_sha256: str
+
+
+_BenignBindingValue = Annotated[
+    str, StringConstraints(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9]+( [A-Za-z0-9]+)*$")
+]
+
+
+class SQLAlchemyBindingRegressionSpec(_AnalysisModel):
+    """Evaluator-supplied driver values in placeholder order, bound to one localization."""
+
+    model_config = ConfigDict(strict=True, revalidate_instances="always")
+
+    template: Literal["sqlalchemy-driver-binding-v1"]
+    analysis_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    site: SourceSite
+    expected_values: tuple[_BenignBindingValue, _BenignBindingValue]
 
 
 class RootCause(_AnalysisModel):

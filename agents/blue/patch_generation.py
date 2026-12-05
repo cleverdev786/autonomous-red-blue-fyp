@@ -1,28 +1,37 @@
 """Draft deterministic parameter bindings for a freshly localized Blue finding."""
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from agents.blue.code_analysis import analyze_source
-from agents.blue.contracts import AnalysisRequest, ConfirmedRouteFinding, SourceSite
+from agents.blue.contracts import (
+    AnalysisRequest,
+    ConfirmedRouteFinding,
+    SourceSite,
+    SQLAlchemyBindingRegressionSpec,
+)
 from orchestrator.blue_policy import CandidateDenied, CandidateScope
 from services.blue.candidate_repository import CandidateDelta, CandidateRepository, StagedCandidate
 from services.blue.source_snapshot import BaselineIdentity, SourceSnapshot
 
 BindingStrategy = Literal["sqlite-value-binding-v1", "sqlalchemy-text-value-binding-v1"]
-_OFFLINE_REGRESSION_PATH = "generated_tests/test_sqlalchemy_binding.py"
-_OFFLINE_REGRESSION = b'''"""Benign SQLAlchemy driver-binding fixture. No candidate verdict authority."""
+_REGRESSION_PATH = "generated_tests/test_sqlalchemy_binding.py"
+_REGRESSION = b'''"""Benign SQLAlchemy driver-binding check. No candidate verdict authority."""
 
 
 def check_binding(statement, parameters):
-    expected = {"mars_value_1": "B18 fixture label", "mars_value_2": "B18 fixture digest"}
+    expected = %s
     if (
-        statement.compile().params.keys() != expected.keys()
+        statement.compile().params != dict.fromkeys(expected)
         or parameters != expected
-        or any(value in str(statement) for value in expected.values())
+        or any(repr(value) in str(statement) for value in expected.values())
     ):
         raise AssertionError("expected separate named values for the benign fixture")
 '''
@@ -46,8 +55,9 @@ def generate_candidate(
     read_confirmed: Callable[[UUID, str], ConfirmedRouteFinding | None],
     authorize_analysis: Callable[[UUID, BaselineIdentity], None],
     include_offline_regression: bool = False,
+    regression_spec: SQLAlchemyBindingRegressionSpec | None = None,
 ) -> RemediationDraft:
-    """Re-check the selection and optionally attach a benign offline regression fixture."""
+    """Re-check the selection and optionally attach a driver-binding regression."""
     with stage_candidate(
         snapshot,
         request,
@@ -57,6 +67,7 @@ def generate_candidate(
         read_confirmed=read_confirmed,
         authorize_analysis=authorize_analysis,
         include_offline_regression=include_offline_regression,
+        regression_spec=regression_spec,
     ) as (draft, _):
         return draft
 
@@ -72,6 +83,7 @@ def stage_candidate(
     read_confirmed: Callable[[UUID, str], ConfirmedRouteFinding | None],
     authorize_analysis: Callable[[UUID, BaselineIdentity], None],
     include_offline_regression: bool = False,
+    regression_spec: SQLAlchemyBindingRegressionSpec | None = None,
 ) -> Iterator[tuple[RemediationDraft, StagedCandidate]]:
     """Keep the exact generated draft available for a scoped runtime handoff."""
     if scope.session_id != request.scope_id or scope.baseline != snapshot.identity:
@@ -91,13 +103,27 @@ def stage_candidate(
         strategy = "sqlalchemy-text-value-binding-v1"
     else:
         raise CandidateDenied("remediation_strategy_unsupported")
+    analysis_sha256 = report.output_sha256
+    header = f"# Analysis SHA-256: {analysis_sha256}\n"
     generated_test = None
-    if include_offline_regression:
+    if regression_spec is not None:
+        if include_offline_regression or strategy != "sqlalchemy-text-value-binding-v1":
+            raise CandidateDenied("regression_spec_unsupported")
+        try:
+            spec = SQLAlchemyBindingRegressionSpec.model_validate(regression_spec)
+        except ValidationError:
+            raise CandidateDenied("regression_spec_unsupported") from None
+        if spec.analysis_sha256 != analysis_sha256 or spec.site != site:
+            raise CandidateDenied("regression_evidence_binding_mismatch")
+        if spec.expected_values[0] == spec.expected_values[1]:
+            raise CandidateDenied("regression_spec_unsupported")
+        spec_sha256 = sha256(spec.model_dump_json().encode()).hexdigest()
+        header += f"# Template: {spec.template}\n# Specification SHA-256: {spec_sha256}\n"
+        generated_test = _render_regression(header, spec.expected_values)
+    elif include_offline_regression:
         if strategy != "sqlalchemy-text-value-binding-v1":
             raise CandidateDenied("offline_regression_strategy_unsupported")
-        # Record the checked evidence identity without putting finding data in executable code.
-        binding = f"# Analysis SHA-256: {report.output_sha256}\n".encode("ascii")
-        generated_test = (_OFFLINE_REGRESSION_PATH, binding + _OFFLINE_REGRESSION)
+        generated_test = _render_regression(header, ("B18 fixture label", "B18 fixture digest"))
     try:
         from infrastructure.blue.sql_value_binding import bind_sql_values
     except ModuleNotFoundError as exc:
@@ -116,4 +142,10 @@ def stage_candidate(
         replacement=replacement,
         generated_test=generated_test,
     ) as candidate:
-        yield RemediationDraft(strategy, site, report.output_sha256, candidate.delta), candidate
+        yield RemediationDraft(strategy, site, analysis_sha256, candidate.delta), candidate
+
+
+def _render_regression(header: str, values: tuple[str, str]) -> tuple[str, bytes]:
+    expected = {"mars_value_1": values[0], "mars_value_2": values[1]}
+    body = _REGRESSION % json.dumps(expected).encode("ascii")
+    return _REGRESSION_PATH, header.encode("ascii") + body

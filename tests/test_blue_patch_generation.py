@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from agents.blue.contracts import SourceSite
+from agents.blue.contracts import SourceSite, SQLAlchemyBindingRegressionSpec
 from agents.blue.patch_generation import generate_candidate, stage_candidate
 from infrastructure.blue.candidate_executor import candidate_source_mount
 from orchestrator.blue_policy import CandidateDenied, CandidateScope
@@ -113,6 +113,109 @@ def _read_draft(snapshot, draft, root):
         timeout=10,
     )
     return path.read_bytes()
+
+
+def test_supplied_binding_spec_is_rendered_and_bound_to_the_runtime_export(
+    snapshot_factory, tmp_path
+):
+    snapshot = snapshot_factory(**_sqlalchemy_sources())
+    prepared = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    report = _analyze(snapshot, prepared, authorize=lambda *_: None)
+    [cause] = report.root_causes
+    request, [finding] = prepared
+    repository, scope = _store(tmp_path / "store", snapshot, request, cause.site)
+    scope = scope.model_copy(update={"generated_paths": (OFFLINE_REGRESSION_PATH,)})
+    spec = SQLAlchemyBindingRegressionSpec(
+        template="sqlalchemy-driver-binding-v1",
+        analysis_sha256=report.output_sha256,
+        site=cause.site,
+        expected_values=("Evaluation label", "Evaluation digest"),
+    )
+    with (
+        stage_candidate(
+            snapshot,
+            request,
+            cause.site,
+            repository,
+            scope,
+            read_confirmed=lambda *_: finding,
+            authorize_analysis=lambda *_: None,
+            regression_spec=spec,
+        ) as (draft, candidate),
+        candidate_source_mount(candidate, draft.delta) as mount,
+    ):
+        artifact = (Path(mount["source"]) / OFFLINE_REGRESSION_PATH).read_bytes()
+    assert (
+        _generate(snapshot, prepared, cause.site, repository, scope, regression_spec=spec) == draft
+    )
+    [binding] = draft.delta.generated_tests
+    assert binding.sha256 == sha256(artifact).hexdigest()
+    assert report.output_sha256.encode() in artifact
+    assert sha256(spec.model_dump_json().encode()).hexdigest().encode() in artifact
+    assert b"sqlalchemy-driver-binding-v1" in artifact
+    check_binding = _fixture_callable(artifact, "check_binding", {})
+    expected = {"mars_value_1": "Evaluation label", "mars_value_2": "Evaluation digest"}
+    check_binding(text(SQLALCHEMY_LOOKUP), expected)
+    with pytest.raises(AssertionError, match="expected separate named values"):
+        check_binding(text(SQLALCHEMY_LOOKUP), None)
+    with pytest.raises(AssertionError, match="expected separate named values"):
+        check_binding(text(SQLALCHEMY_LOOKUP), dict.fromkeys(expected, "Other value"))
+    with pytest.raises(AssertionError, match="expected separate named values"):
+        check_binding(text(SQLALCHEMY_LOOKUP).bindparams(**expected), expected)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("receipt", "regression_evidence_binding_mismatch"),
+        ("confirmation", "regression_evidence_binding_mismatch"),
+        ("site", "regression_evidence_binding_mismatch"),
+        ("version", "regression_spec_unsupported"),
+        ("invalid_value", "regression_spec_unsupported"),
+        ("same_values", "regression_spec_unsupported"),
+        ("fixture_conflict", "regression_spec_unsupported"),
+    ],
+)
+def test_supplied_binding_spec_denies_invalid_inputs_before_staging(
+    snapshot_factory, tmp_path, change, reason
+):
+    snapshot = snapshot_factory(**_sqlalchemy_sources())
+    request, [finding] = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    report = _analyze(snapshot, (request, [finding]), authorize=lambda *_: None)
+    [cause] = report.root_causes
+    root = tmp_path / "store"
+    repository, scope = _store(root, snapshot, request, cause.site)
+    scope = scope.model_copy(update={"generated_paths": (OFFLINE_REGRESSION_PATH,)})
+    spec = SQLAlchemyBindingRegressionSpec(
+        template="sqlalchemy-driver-binding-v1",
+        analysis_sha256=report.output_sha256,
+        site=cause.site,
+        expected_values=("Evaluation label", "Evaluation digest"),
+    )
+    if change == "receipt":
+        finding = finding.model_copy(update={"receipt_id": "replacement-receipt"})
+    elif change == "confirmation":
+        finding = finding.model_copy(update={"confirmation_id": uuid4()})
+    elif change == "site":
+        spec = spec.model_copy(update={"site": cause.site.model_copy(update={"function": "other"})})
+    elif change == "version":
+        spec = spec.model_copy(update={"template": "different-template"})
+    elif change == "invalid_value":
+        spec = spec.model_copy(update={"expected_values": ("line\nbreak", "Evaluation digest")})
+    elif change == "same_values":
+        spec = spec.model_copy(update={"expected_values": ("Evaluation label", "Evaluation label")})
+
+    with pytest.raises(CandidateDenied, match=reason):
+        _generate(
+            snapshot,
+            (request, [finding]),
+            cause.site,
+            repository,
+            scope,
+            regression_spec=spec,
+            include_offline_regression=change == "fixture_conflict",
+        )
+    assert not list(root.iterdir())
 
 
 def test_offline_sqlalchemy_regression_is_bound_to_the_draft(snapshot_factory, tmp_path):
