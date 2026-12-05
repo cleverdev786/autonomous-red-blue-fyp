@@ -10,6 +10,10 @@ const fails=(kind,promise)=>assert.rejects(promise,e=>e instanceof ApiRequestErr
   assert.deepEqual(await requestJson("/api/health"),{status:"ok"});
   global.fetch=async()=>new Response("unavailable",{status:503});
   await fails("http",requestJson("/api/red/targets"));
+  global.fetch=async()=>Response.json({error:{code:"monitor_not_found"}},{status:404});
+  await assert.rejects(requestJson("/api/red/targets"), {status:404,code:undefined});
+  await assert.rejects(requestJson("/api/blue/sessions/example/monitoring", {readNotFoundCode:true}),
+    {status:404,code:"monitor_not_found"});
   global.fetch=async()=>{throw new TypeError("offline")};
   await fails("network",requestJson("/api/red/targets"));
   global.fetch=async()=>new Response("malformed");

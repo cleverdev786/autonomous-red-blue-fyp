@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { BASE_PATH, blueRoute, primaryRoutes, resolveRoute } from "./routes";
 import { BlueWorkspace } from "./blue/BlueWorkspace";
+import { BlueEvidenceWorkspace } from "./blue/BlueEvidenceWorkspace";
+import { BlueSetupPreview } from "./blue/BlueSessionViews";
 import { OverviewPanel } from "./overview/OverviewPanel";
 import { Notice } from "./ui";
 import { MarsMark } from "./brand";
@@ -123,7 +125,7 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
       </div>
       {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close navigation menu"
         onClick={() => { setMenuOpen(false); menuToggle.current?.focus(); }} />}
-      <div className={railCollapsed ? "shell rail-collapsed" : "shell"}>
+      <div className={railCollapsed ? "shell rail-collapsed" : "shell"} data-blue-fixture={blueFixture || undefined}>
         <Sidebar open={menuOpen}>
           <button type="button" className="sidebar-close" aria-label="Close navigation"
             onClick={() => { setMenuOpen(false); menuToggle.current?.focus(); }}>
@@ -162,10 +164,18 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
             <p className="muted">This MARS page does not exist. No operation was started.</p>
             <a href={`${BASE_PATH}/`} onClick={(event) => followLink(event, `${BASE_PATH}/`)}>Return to overview</a>
           </section>}
-          {view === "Overview" && <OverviewPanel />}
-          {view === "Red Team" && <RedDashboard assessmentId={route.assessmentId} onNavigate={navigate} />}
+          {view === "Overview" && <OverviewPanel blueFixture={blueFixture} />}
+          {view === "Red Team" && (blueFixture
+            ? <div className="mars-content"><Notice title="Red assessment data unavailable">
+              Open the Red console to review operational Red assessments.
+            </Notice></div>
+            : <RedDashboard assessmentId={route.assessmentId} onNavigate={navigate} />)}
           {view === "Blue Team" && (blueFixture
-            ? <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
+            ? route.blueSetup ? <BlueSetupPreview />
+              : route.blueEvidence && route.blueSessionId
+              ? <BlueEvidenceWorkspace key={route.path} sessionId={route.blueSessionId}
+                view={route.blueEvidence} groupId={route.blueGroupId} />
+              : <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
             : <Notice title="Blue fixture console unavailable">
               This console has no Blue fixture store enabled.
             </Notice>)}

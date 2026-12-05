@@ -4,6 +4,12 @@ const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
 const mod = {exports: compile("src/overview/RedOverview.tsx")};
+const { OverviewPanel } = compile("src/overview/OverviewPanel.tsx");
+const overview = blueFixture => renderToStaticMarkup(React.createElement(OverviewPanel,{blueFixture}));
+assert.doesNotMatch(overview(false),/Preview integrated setup/);
+assert.match(overview(true),/href="\/dashboard\/blue-team\/setup"[^>]*>Preview integrated setup/);
+assert.match(overview(true),/Checking Blue fixture sessions/);
+assert.match(overview(false),/Review Red assessments/);
 
 const render = state => renderToStaticMarkup(React.createElement(mod.exports.RedOverviewView,{state,onRetry(){}}));
 assert.match(render({kind:"loading"}),/Checking Red assessment data/);

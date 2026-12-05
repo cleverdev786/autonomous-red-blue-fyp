@@ -2,13 +2,23 @@
 export const BASE_PATH = "/dashboard";
 export type Section = "Overview" | "Red Team" | "Blue Team";
 export type Route = { path: string; title: string; section: Section | null;
-  view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string };
+  view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string; blueSetup?: boolean;
+  blueEvidence?: "monitoring" | "investigations"; blueGroupId?: string };
 
 export const assessmentPath = (id: string) => `${BASE_PATH}/red-team/assessments/${encodeURIComponent(id)}`;
 export const blueRoute: Route = {
   path: `${BASE_PATH}/blue-team`, title: "Blue Team", section: "Blue Team", view: "Blue Team",
 };
 export const blueSessionPath = (id: string) => `${blueRoute.path}/sessions/${encodeURIComponent(id)}`;
+export const blueSetupPath = `${blueRoute.path}/setup`;
+export const blueMonitoringPath = (id: string) => `${blueSessionPath(id)}/monitoring`;
+export const blueInvestigationsPath = (id: string, groupId?: string) =>
+  `${blueSessionPath(id)}/investigations${groupId ? `/${encodeURIComponent(groupId)}` : ""}`;
+const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+const fixtureIdPattern = new RegExp(`^${UUID}$`, "i");
+export const isFixtureId = (value: unknown): value is string =>
+  typeof value === "string" && fixtureIdPattern.test(value);
+const blueSessionRoute = new RegExp(`^${blueRoute.path}/sessions/(${UUID})(?:/(monitoring)|/(investigations)(?:/(${UUID}))?)?$`, "i");
 
 export const primaryRoutes: Route[] = [
   { path: `${BASE_PATH}/`, title: "Overview", section: "Overview", view: "Overview" },
@@ -22,8 +32,15 @@ export function resolveRoute(pathname: string): Route {
   const workspace = canonical.match(/^\/dashboard\/red-team\/assessments\/([A-Za-z0-9_-]{1,200})$/);
   if (workspace) return { path: canonical, title: "Assessment workspace",
     section: "Red Team", view: "Red Team", assessmentId: workspace[1] };
-  const blue = canonical.match(/^\/dashboard\/blue-team\/sessions\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i);
-  if (blue) return { ...blueRoute, path: canonical, title: "Blue fixture session", blueSessionId: blue[1] };
+  const blue = canonical.match(blueSessionRoute);
+  if (blue) {
+    const [, blueSessionId, monitoring, investigations, blueGroupId] = blue;
+    const blueEvidence = monitoring ? "monitoring" : investigations ? "investigations" : undefined;
+    const title = monitoring ? "Fixture monitoring" : blueGroupId ? "Fixture investigation"
+      : investigations ? "Fixture investigations" : "Blue fixture session";
+    return { ...blueRoute, path: canonical, title, blueSessionId, blueEvidence, blueGroupId };
+  }
+  if (canonical === blueSetupPath) return { ...blueRoute, path: canonical, title: "Fixture setup preview", blueSetup: true };
   if (canonical === blueRoute.path) return blueRoute;
   return primaryRoutes.find((route) => route.path === canonical) ?? {
     path: canonical, title: "Page not found", section: null, view: null, notFound: true,

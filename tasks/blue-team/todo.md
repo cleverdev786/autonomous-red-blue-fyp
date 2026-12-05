@@ -1081,7 +1081,11 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** frontend BlueDashboard/SessionSetup, OverviewPanel, shell routes.
 
-**Evidence:** pending.
+**Read-only fixture slice (2026-12-05).** The fixture Overview shows the latest owner-scoped Blue records and links to a read-only setup preview. The preview describes integrated, Red-linked and standalone setup paths and their current availability. Blue session history supports ID search, authorization filtering and recent-first or oldest-first ordering over the latest 25 records. Session detail shows the last read authorization state, mode, target, snapshot and expiry, and displays the preset fixture report below the saved scope. Operational results are N/A. Navigation and refresh use GET requests. The standalone fixture form and existing session and candidate commands still require explicit action. The operational console continues to render the existing Red dashboard and Red Overview.
+
+**Fixture verification.** New route, setup, history and API identity tests reproduced missing behavior before implementation. All 11 frontend checks and the TypeScript/Vite build passed. The isolated Python regression passed 159 checks, including Blue owner-scope and acceptance denials in both fixture modes, local authentication and Red API regression. Ruff lint and `git diff --check` passed. A disposable Chromium Edge fixture console verified persisted authorized, expired and revoked records, both fixture modes, search/filter/order, deep links, back and reload, empty/loading/denied/retry states, keyboard focus and narrow layouts at 320, 390, 768, 1024 and 1440 pixels. Light and dark screenshots were reviewed. Eight axe scans found zero violations. The browser logged only the expected HTTP errors for an unsigned session and an unknown fixture record. Blue navigation issued zero mutation requests, and the before/after store views matched. The owned browser and fixture server were stopped.
+
+**Remaining acceptance.** The owner accepted the B50 fixture slice on 2026-12-05. B50 stays open for B40, real integrated and Red-linked setup, and operational read models and acceptance. Preset fixture results confer zero G1–G12 credit.
 
 ### B51 — Monitoring and investigation workspace
 - [ ] **Complete**
@@ -1096,7 +1100,11 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** frontend MonitoringView/InvestigationWorkspace/SessionWorkspace.
 
-**Evidence:** pending.
+**Read-only fixture slice (2026-12-05).** Session status links to monitoring, investigation groups and session-scoped investigation detail. Monitoring shows persisted lifecycle, selected source progress, CRS coverage and its limits, collection counters, and timestamped sanitized proxy observations. Investigation groups can be filtered by classification and source. Group detail shows severity, confidence and verification separately, lists retained observation IDs and links to the corresponding proxy disclosure when the read model provides one. A proxy association carries no attribution or confirmation. Manual and Autonomous detail states show the server's monitor lifecycle and the reason stage progression is unavailable. A missing monitor has a distinct UI from access failures and a missing group.
+
+**Fixture verification.** New route, read-contract, malformed-response and rendered-state checks failed before their implementations. All 11 frontend checks, the TypeScript/Vite production build, Ruff lint and `git diff --check` passed. The isolated Python regression passed 161 checks including authenticated session/monitoring/coverage/investigation reads, fixture acceptance denials, and Red API regression. An isolated Edge run used persisted records produced by in-memory inert sources. It verified active and stopped monitors, both modes, degraded and missing CRS, no monitor, empty/unclassified/unconfirmed groups, filters, back/reload, linked keyboard disclosures, loading/denied/retry states, and no page overflow at 320, 390, 768, 1024 and 1440 pixels. Twelve light/dark desktop/mobile screenshots were captured, and twelve axe scans found zero violations. The browser recorded the expected login and missing-resource HTTP errors. All evidence navigation and refresh requests were GETs, and stored monitor, coverage and investigation reads matched before and after browser navigation. The owned browser and fixture server stopped after verification.
+
+**Remaining acceptance.** The owner accepted the B51 fixture slice on 2026-12-05. Operational B51 remains open pending B41 and real confirmation, stage actions and operational acceptance. Group reads provide application and server references without per-observation payloads or a timestamped group timeline. The time-ordered activity here is limited to retained proxy observations. Synthetic fixture evidence confers zero operational gate credit.
 
 ### B52 — Technical candidate and evidence review
 - [ ] **Complete**
@@ -1111,7 +1119,11 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** frontend PatchReview/VerificationReport, shared Blue components.
 
-**Evidence:** pending.
+**Read-only fixture slice (2026-12-05).** Candidate review is linked from the fixture session and its evidence views. It shows changed files and line counts, a unified patch with file links and readable additions and removals, and the exact candidate, baseline, and generated artifact identifiers. Gate outcomes retain each gate's name, status and nonpass reason, with functional checks in a disclosure. Risk uses the existing policy explanation. The fixture case shows retained attempts with patch digests and timestamps, the attempt budget, rejection reason, and the server's unresolved reason and guidance. After the existing explicit rejection action, the UI rereads the report and preserves the displayed rejection if the attempt history refresh fails.
+
+**Fixture verification.** New read-contract and rendering checks failed before implementation. All 11 frontend checks, the TypeScript/Vite build, 161 isolated Python checks, Ruff lint and `git diff --check` passed. Isolated Edge browser verification used one unrejected fixture and one rejection persisted through the fixture store. It verified exact equality between the displayed diff text and the fixture artifact, changed-file links, keyboard disclosures, all 12 gates and eight functional checks, and retained unresolved history across reload. Controlled browser responses exercised failed and inconclusive gates, markup rendered as text, and refresh failure and recovery after a simulated rejection. The browser issued only GET requests for Blue data, and fixture store reviews matched before and after navigation. No whole-page overflow occurred at 320, 390, 768, 1024, 1200 or 1440 pixels. Eight desktop/mobile screenshots cover both themes. Five axe scans found zero violations, and console errors were limited to expected login and missing-resource responses. The owned browser and fixture server were stopped.
+
+**Remaining acceptance.** B52 stays open for operational B19/B51 acceptance. The fixture supplies a unified diff and source identifiers. Operational baseline/candidate outcomes, timings and protected evidence are unavailable. Preset gate outcomes provide zero G1–G12 credit.
 
 > Checkpoint after B52: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 

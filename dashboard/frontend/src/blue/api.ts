@@ -1,8 +1,10 @@
 import { ApiRequestError, requestJson } from "../api";
+import { isFixtureId } from "../routes";
 
 export const FIXTURE_TARGET = "blue-fixture";
 export const FIXTURE_SNAPSHOT = "blue-fixture-v1";
 const SESSIONS = "/api/blue/sessions";
+export const fixtureSessionEndpoint = (id: string) => `${SESSIONS}/${encodeURIComponent(id)}`;
 
 export type FixtureScope = {
   target_id: typeof FIXTURE_TARGET;
@@ -20,11 +22,22 @@ const gateStatuses = ["fixture_pass", "failed", "inconclusive", "blocked", "canc
 type FixtureGateStatus = typeof gateStatuses[number];
 const riskLevels = ["low", "medium", "high"] as const;
 type FixtureRejection = { patch_sha256: string; reason: string; rejected_at: string };
+const attemptOutcomes = ["rejected", "failed", "inconclusive"] as const;
+const unresolvedCodes = ["unsupported", "ambiguous", "no_supported_alternative", "budget_exhausted", "inconclusive"] as const;
+export type FixtureAttemptHistory = {
+  fixture_only: true;
+  root_cause_id: string;
+  attempt_limit: number;
+  attempts: { patch_sha256: string; outcome: typeof attemptOutcomes[number]; recorded_at: string;
+    has_supported_alternative: boolean }[];
+  unresolved: { code: typeof unresolvedCodes[number]; guidance: string } | null;
+};
 export type FixtureVerificationReport = {
   fixture_only: true;
   eligible: false;
   candidate: { paths: string[]; insertions: number; deletions: number; diff: string };
   review: { can_reject: boolean; rejection: FixtureRejection | null };
+  attempt_history: FixtureAttemptHistory | null;
   patch_risk: {
     level: typeof riskLevels[number] | null;
     policy_version: string;
@@ -33,7 +46,9 @@ export type FixtureVerificationReport = {
     verification_issue: string | null;
   };
   identity: {
-    baseline: { target_id: typeof FIXTURE_TARGET; tree: string };
+    baseline: { target_id: typeof FIXTURE_TARGET; commit: string; tree: string; source_sha256: string };
+    base_commit: string;
+    base_tree: string;
     branch_ref: string;
     candidate_tree: string;
     patch_sha256: string;
@@ -54,7 +69,7 @@ function schemaError(): never {
 function sessionRecord(value: unknown): FixtureSession {
   const session = value as Partial<FixtureSession> | null;
   const scope = session?.scope;
-  if (session?.fixture_only !== true || typeof session.session_id !== "string" ||
+  if (session?.fixture_only !== true || !isFixtureId(session.session_id) ||
       !scope || scope.target_id !== FIXTURE_TARGET || scope.source_snapshot !== FIXTURE_SNAPSHOT ||
       !["manual", "autonomous"].includes(scope.mode) ||
       typeof scope.expires_at !== "string" || !Number.isFinite(Date.parse(scope.expires_at))) {
@@ -78,7 +93,9 @@ export async function listFixtureSessions(signal?: AbortSignal): Promise<Fixture
 }
 
 export async function readFixtureSession(id: string, signal?: AbortSignal): Promise<FixtureStatus> {
-  return fixtureStatus(await requestJson<unknown>(`${SESSIONS}/${encodeURIComponent(id)}`, { signal }));
+  const record = fixtureStatus(await requestJson<unknown>(fixtureSessionEndpoint(id), { signal }));
+  if (record.session.session_id.toLowerCase() !== id.toLowerCase()) return schemaError();
+  return record;
 }
 
 function isFixtureRejection(value: unknown, patch: string): value is FixtureRejection {
@@ -87,11 +104,30 @@ function isFixtureRejection(value: unknown, patch: string): value is FixtureReje
     typeof record.rejected_at === "string" && Number.isFinite(Date.parse(record.rejected_at));
 }
 
+const isSha256 = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const isGitObject = (value: unknown) => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+
+function isAttemptHistory(history: FixtureAttemptHistory | undefined, rejection: FixtureRejection | null) {
+  if (history?.fixture_only !== true || typeof history.root_cause_id !== "string" ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(history.root_cause_id) ||
+      ![0, 1, 2, 3].includes(history.attempt_limit) || !Array.isArray(history.attempts) ||
+      history.attempts.length > history.attempt_limit ||
+      !history.attempts.every(attempt => isSha256(attempt?.patch_sha256) &&
+        attemptOutcomes.includes(attempt.outcome) && typeof attempt.has_supported_alternative === "boolean" &&
+        typeof attempt.recorded_at === "string" && Number.isFinite(Date.parse(attempt.recorded_at))) ||
+      new Set(history.attempts.map(attempt => attempt.patch_sha256)).size !== history.attempts.length) return false;
+  if (history.unresolved !== null && (!history.unresolved || !unresolvedCodes.includes(history.unresolved.code) ||
+      typeof history.unresolved.guidance !== "string" || !history.unresolved.guidance.trim())) return false;
+  return !rejection || history.attempts.some(attempt =>
+    attempt.outcome === "rejected" && attempt.patch_sha256 === rejection.patch_sha256 &&
+    Date.parse(attempt.recorded_at) === Date.parse(rejection.rejected_at));
+}
+
 export async function readFixtureVerificationReport(
   id: string, signal?: AbortSignal,
 ): Promise<FixtureVerificationReport> {
   const report = await requestJson<Partial<FixtureVerificationReport> | null>(
-    `${SESSIONS}/${encodeURIComponent(id)}/verification-report`, { signal },
+    `${fixtureSessionEndpoint(id)}/verification-report`, { signal },
   );
   const identity = report?.identity;
   const risk = report?.patch_risk;
@@ -108,11 +144,14 @@ export async function readFixtureVerificationReport(
         (factor.score !== null && ![0, 1, 2].includes(factor.score)) || typeof factor.reason !== "string") ||
       !Array.isArray(risk.blocking_gates) || risk.blocking_gates.some(gate => typeof gate !== "string") ||
       (risk.verification_issue !== null && typeof risk.verification_issue !== "string") ||
-      identity?.baseline?.target_id !== FIXTURE_TARGET || typeof identity.baseline.tree !== "string" ||
-      typeof identity.branch_ref !== "string" || typeof identity.candidate_tree !== "string" ||
-      typeof identity.patch_sha256 !== "string" || !Array.isArray(identity.generated_tests) ||
+      identity?.baseline?.target_id !== FIXTURE_TARGET || !isGitObject(identity.baseline.tree) ||
+      !isGitObject(identity.baseline.commit) || !isSha256(identity.baseline.source_sha256) ||
+      !isGitObject(identity.base_commit) || !isGitObject(identity.base_tree) ||
+      typeof identity.branch_ref !== "string" || !isGitObject(identity.candidate_tree) ||
+      !isSha256(identity.patch_sha256) || !Array.isArray(identity.generated_tests) ||
       (review.rejection !== null && (review.can_reject || !isFixtureRejection(review.rejection, identity.patch_sha256))) ||
-      identity.generated_tests.some(test => typeof test?.path !== "string" || typeof test.sha256 !== "string") ||
+      (report.attempt_history !== null && !isAttemptHistory(report.attempt_history, review.rejection)) ||
+      identity.generated_tests.some(test => typeof test?.path !== "string" || !isSha256(test.sha256)) ||
       !Array.isArray(report.gates) || report.gates.length !== 12 ||
       report.gates.some((gate, index) => gate?.gate !== `G${index + 1}` ||
         !gateStatuses.includes(gate.status) || typeof gate.reason !== "string" || !Array.isArray(gate.checks) ||
@@ -136,7 +175,7 @@ async function command(path: string, body: object, signal?: AbortSignal): Promis
 export async function rejectFixtureCandidate(
   id: string, revision: number, patch: string, reason: string, signal?: AbortSignal,
 ): Promise<FixtureRejection> {
-  const record = await command(`${SESSIONS}/${encodeURIComponent(id)}/verification-report/rejection`, {
+  const record = await command(`${fixtureSessionEndpoint(id)}/verification-report/rejection`, {
     expected_revision: revision, patch_sha256: patch, reason,
   }, signal);
   if (!isFixtureRejection(record, patch)) {
@@ -154,7 +193,7 @@ export async function createFixtureSession(
 export async function revokeFixtureSession(
   id: string, revision: number, signal?: AbortSignal,
 ): Promise<void> {
-  await command(`${SESSIONS}/${encodeURIComponent(id)}/commands`, {
+  await command(`${fixtureSessionEndpoint(id)}/commands`, {
     action: "revoke", expected_revision: revision,
   }, signal);
 }
