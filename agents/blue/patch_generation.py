@@ -117,9 +117,7 @@ def stage_candidate(
             raise CandidateDenied("regression_evidence_binding_mismatch")
         if spec.expected_values[0] == spec.expected_values[1]:
             raise CandidateDenied("regression_spec_unsupported")
-        spec_sha256 = sha256(spec.model_dump_json().encode()).hexdigest()
-        header += f"# Template: {spec.template}\n# Specification SHA-256: {spec_sha256}\n"
-        generated_test = _render_regression(header, spec.expected_values)
+        generated_test = render_binding_regression(spec)
     elif include_offline_regression:
         if strategy != "sqlalchemy-text-value-binding-v1":
             raise CandidateDenied("offline_regression_strategy_unsupported")
@@ -143,6 +141,16 @@ def stage_candidate(
         generated_test=generated_test,
     ) as candidate:
         yield RemediationDraft(strategy, site, analysis_sha256, candidate.delta), candidate
+
+
+def render_binding_regression(spec: SQLAlchemyBindingRegressionSpec) -> tuple[str, bytes]:
+    """Render the canonical bytes for an already validated binding specification."""
+    spec_sha256 = sha256(spec.model_dump_json().encode()).hexdigest()
+    header = (
+        f"# Analysis SHA-256: {spec.analysis_sha256}\n"
+        f"# Template: {spec.template}\n# Specification SHA-256: {spec_sha256}\n"
+    )
+    return _render_regression(header, spec.expected_values)
 
 
 def _render_regression(header: str, values: tuple[str, str]) -> tuple[str, bytes]:
