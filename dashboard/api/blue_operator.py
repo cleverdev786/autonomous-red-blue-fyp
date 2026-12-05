@@ -1,5 +1,6 @@
 """Authenticated Blue fixture session reads and commands."""
 
+import json
 import secrets
 import sqlite3
 from typing import TypeVar
@@ -29,6 +30,13 @@ from verification.blue_verification import (
 )
 
 Command = TypeVar("Command", bound=BaseModel)
+
+
+def unique_json_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("Duplicate JSON member")
+    return members
 
 
 def response(content: dict, status: int = 200) -> JSONResponse:
@@ -111,8 +119,10 @@ def register_blue_fixture_operator(
                 return error(413, "oversized_request")
             body.extend(chunk)
         try:
+            # Conflicting values cannot establish explicit authorization.
+            json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_members)
             return model.model_validate_json(body)
-        except ValidationError:
+        except (ValueError, RecursionError):
             return error(422, "invalid_request")
 
     @router.post("/sessions")

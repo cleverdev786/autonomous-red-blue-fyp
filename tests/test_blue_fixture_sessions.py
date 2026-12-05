@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
@@ -16,14 +17,21 @@ SESSIONS = "/api/blue/sessions"
 
 
 @pytest.fixture
-def fixture_console(monkeypatch):
+def fixture_store():
+    now = [datetime(2026, 12, 3, tzinfo=UTC)]
+    with BlueFixtureSessions(clock=lambda: now[0]) as sessions:
+        yield sessions, now
+
+
+@pytest.fixture
+def fixture_console(monkeypatch, fixture_store):
     salt = "blue-test-salt"
     password = "blue-test-password"
     digest = hashlib.scrypt(password.encode(), salt=salt.encode(), n=2**14, r=8, p=1).hex()
     monkeypatch.setenv("MARS_LOGIN_USERNAME", "fixture-operator")
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", salt)
     monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", digest)
-    now = [datetime(2026, 12, 3, tzinfo=UTC)]
+    sessions, now = fixture_store
 
     def login(client, username="fixture-operator"):
         response = client.post(
@@ -37,7 +45,7 @@ def fixture_console(monkeypatch):
         assert csrf.status_code == 200
         return {**headers, "X-Blue-CSRF": csrf.json()["csrf_token"]}
 
-    with BlueFixtureSessions(clock=lambda: now[0]) as sessions, ExitStack() as clients:
+    with ExitStack() as clients:
 
         def make_client(*, reopen=False):
             store = (
@@ -238,7 +246,9 @@ def test_b19_report_is_a_read_only_owner_scoped_fixture(fixture_console, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["manual", "autonomous"])
-def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_console, mode):
+def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(
+    fixture_console, fixture_store, mode
+):
     make_client, login, payload, _ = fixture_console
     client = make_client()
     owner = login(client)
@@ -253,8 +263,15 @@ def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_conso
     assert report["patch_risk"]["level"] == "medium"
     assert all(gate["status"] == "fixture_pass" for gate in report["gates"])
     before = client.get(session_path, headers=owner).json()
+    store, _ = fixture_store
+    retained = store.database_path.read_bytes()
 
-    forged = {"fixture_only": False, "eligible": True, "identity": report["identity"]}
+    forged = {
+        "fixture_only": False,
+        "eligible": True,
+        "identity": report["identity"],
+        "gates": [{"gate": gate["gate"], "status": "pass"} for gate in report["gates"]],
+    }
     for action in ("approve", "accept", "auto_accept", "commit", "retry"):
         request = {"action": action, "expected_revision": 1}
         for body in (request, {**request, "report": forged}):
@@ -272,6 +289,95 @@ def test_b19_all_fixture_passes_cannot_authorize_candidate_actions(fixture_conso
     )
     assert client.get(session_path, headers=owner).json() == before
     assert client.get(path, headers=owner).json() == report
+    assert store.database_path.read_bytes() == retained
+
+
+@pytest.mark.parametrize("mode", ["manual", "autonomous"])
+def test_b60_denied_commands_leave_fixture_store_unchanged(
+    fixture_console, fixture_store, monkeypatch, mode
+):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    owner = login(client)
+    created = client.post(
+        SESSIONS, json={**payload, "scope": {**payload["scope"], "mode": mode}}, headers=owner
+    )
+    assert created.status_code == 201
+    session = created.json()
+    path = f"{SESSIONS}/{session['session_id']}"
+    report_path = path + "/verification-report"
+    report = client.get(report_path, headers=owner).json()
+    reject = {
+        "reason": "Requires further review",
+        "expected_revision": 1,
+        "patch_sha256": report["identity"]["patch_sha256"],
+    }
+    monitor = {
+        "action": "start",
+        "request_id": "start-monitor",
+        "confirmed": True,
+        "expected_revision": 0,
+        "expires_at": session["scope"]["expires_at"],
+        "sources": ["fixture-application"],
+    }
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-operator")
+    foreign = login(client, "other-operator")
+    store, _ = fixture_store
+    retained = store.database_path.read_bytes()
+
+    # Each body can cause a fixture write if the request boundary is bypassed.
+    for endpoint, body in (
+        (path + "/commands", {"action": "revoke", "expected_revision": 1}),
+        (path + "/monitoring", monitor),
+        (report_path + "/rejection", reject),
+    ):
+        for headers, status, code in (
+            ({}, 401, "login_required"),
+            ({**owner, "Origin": "https://untrusted.test"}, 403, "invalid_origin"),
+            ({**owner, "X-Blue-CSRF": "invalid"}, 403, "invalid_csrf"),
+            (foreign, 404, "session_not_found"),
+        ):
+            denied = client.post(endpoint, json=body, headers=headers)
+            assert denied.status_code == status
+            assert denied.json()["error"]["code"] == code
+        denied = client.post(endpoint, json={**body, "padding": "x" * 2048}, headers=owner)
+        assert denied.status_code == 413
+        assert denied.json()["error"]["code"] == "oversized_request"
+
+    for endpoint, body in (
+        (path + "/monitoring", {**monitor, "sources": ["red-application"]}),
+        (report_path + "/rejection", {**reject, "report": {"eligible": True}}),
+    ):
+        denied = client.post(endpoint, json=body, headers=owner)
+        assert denied.status_code == 422
+        assert denied.json()["error"]["code"] == "invalid_request"
+
+    assert store.database_path.read_bytes() == retained
+
+
+@pytest.mark.parametrize(
+    ("member", "conflict"),
+    [
+        ('"confirmed": true', '"confirmed": false'),
+        ('"target_id": "blue-fixture"', '"target_id": "other"'),
+    ],
+    ids=["confirmation", "nested-target"],
+)
+def test_b60_rejects_ambiguous_fixture_authorization(
+    fixture_console, fixture_store, member, conflict
+):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    headers = {**login(client), "Content-Type": "application/json"}
+    body = json.dumps(payload).replace(member, f"{conflict}, {member}")
+
+    store, _ = fixture_store
+    retained = store.database_path.read_bytes()
+    denied = client.post(SESSIONS, content=body, headers=headers)
+    assert denied.status_code == 422
+    assert denied.json()["error"]["code"] == "invalid_request"
+    assert store.database_path.read_bytes() == retained
+    assert client.post(SESSIONS, json=payload, headers=headers).status_code == 201
 
 
 @pytest.mark.parametrize("mode", ["manual", "autonomous"])
