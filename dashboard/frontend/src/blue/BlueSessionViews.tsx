@@ -141,19 +141,16 @@ export function FixtureHistory({ records }: { records: FixtureStatus[] }) {
     {results.length === 0 ? <EmptyState title="No matching fixture sessions" description="Change the search or authorization filter." />
       : <>
         <p className="muted" role="status">{results.length} of {records.length} sessions shown</p>
-        <div className="table-wrap blue-fixture-table" role="region" aria-label="Fixture session history table" tabIndex={0}>
-          <table>
-            <thead><tr><th scope="col">Session ID</th><th scope="col">Mode</th><th scope="col">Authorization</th>
-              <th scope="col">Expires</th></tr></thead>
-            <tbody>{results.map(({ session, status }) => <tr key={session.session_id}>
-              <th scope="row"><a href={blueSessionPath(session.session_id)}>{session.session_id}</a></th>
-              <td>{modeLabels[session.scope.mode]}</td>
-              <td><span className="blue-fixture-status"><span className="history-status-dot" aria-hidden="true" />
-                {statusLabels[status]}</span></td>
-              <td><FixtureTime value={session.scope.expires_at} /></td>
-            </tr>)}</tbody>
-          </table>
-        </div>
+        <ul className="blue-history-list" aria-label="Fixture sessions" role="list">
+          {results.map(({ session, status }) => <li className="blue-history-row" key={session.session_id}>
+            <a href={blueSessionPath(session.session_id)}>{session.session_id}</a>
+            <dl>
+              <div><dt>Mode</dt><dd>{modeLabels[session.scope.mode]}</dd></div>
+              <div><dt>Authorization</dt><dd>{statusLabels[status]}</dd></div>
+              <div><dt>Expires</dt><dd><FixtureTime value={session.scope.expires_at} /></dd></div>
+            </dl>
+          </li>)}
+        </ul>
       </>}
   </>;
 }

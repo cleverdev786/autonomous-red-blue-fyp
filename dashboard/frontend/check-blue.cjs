@@ -7,6 +7,7 @@ const { BlueSetupPreview, FixtureHistory } = compile("src/blue/BlueSessionViews.
 const { MonitoringView } = compile("src/blue/MonitoringView.tsx");
 const { InvestigationWorkspace } = compile("src/blue/InvestigationWorkspace.tsx");
 const { FixtureReportView } = compile("src/blue/FixtureReportView.tsx");
+const { FixtureResultsView } = compile("src/blue/FixtureResultsView.tsx");
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 
 const {
@@ -27,6 +28,9 @@ const history = render(FixtureHistory, { records: [view] });
 assert.match(history, /1 authorized fixture session/);
 assert.match(history, new RegExp(`href="/dashboard/blue-team/sessions/${sessionId}"`));
 assert.match(history, /Authorization.*Authorized.*Manual|Authorization.*Manual.*Authorized/s);
+assert.match(history, /<ul[^>]+aria-label="Fixture sessions"/);
+assert.match(history, /<dl[^>]*>.*<dt>Mode<\/dt><dd>Manual<\/dd>.*<dt>Expires<\/dt><dd><time/s);
+assert.doesNotMatch(history, /tabindex="0"/);
 const rejection = { patch_sha256: "a".repeat(64), reason: "Review output.", rejected_at: "2026-12-03T00:00:00Z" };
 const attemptHistory = {
   fixture_only: true, root_cause_id: "fixture-example", attempt_limit: 3,
@@ -67,6 +71,9 @@ const mixedReview = render(FixtureReportView, { report: {
 } });
 const reviewOrder = render(FixtureReportView, { report, decision: React.createElement("button", null, "Review order marker") });
 assert.match(reviewOrder, /Candidate patch.*Gate outcomes<\/h3>.*Review order marker/s);
+assert.match(reviewOrder, /<h3 id="blue-fixture-diff" tabindex="-1">Candidate patch/);
+assert.match(reviewOrder, /<h3 id="blue-gate-outcomes" tabindex="-1">Gate outcomes/);
+assert.match(reviewOrder, /<h3 id="blue-attempt-history" tabindex="-1">Attempt history/);
 assert.match(mixedReview, /10 of 12 fixture passes/);
 assert.match(mixedReview, /G1.*Failed.*G2.*Inconclusive.*Missing evidence/s);
 assert.match(mixedReview, /Unified fixture diff/);
@@ -90,6 +97,34 @@ const group = { group_id: "4f545022-a01f-4666-bd2b-1b891da2364a", runtime_id: "<
   verification_reason: "independent_confirmation_required", rule_ids: [], observation_ids: [sessionId], observation_count: 1 };
 const investigations = { session_id: sessionId, fixture_only: true, application_progress: progress,
   application_counts: totals, crs_status: coverage.status, crs_counts: totals, groups: [group], telemetry_links: [] };
+const results = render(FixtureResultsView, { session: view, telemetry: { monitor, coverage, investigations }, report: {
+  ...report, attempt_history: attemptHistory,
+  gates: [{ ...report.gates[0], status: "failed" }, ...report.gates.slice(1)],
+} });
+assert.match(results, /Manual.*Authorized/s);
+assert.match(results, /Application observations<\/dt><dd>1/);
+assert.match(results, /CRS proxy observations<\/dt><dd>N\/A/);
+assert.match(results, /Unconfirmed groups<\/dt><dd>1 of 1/);
+assert.match(results, /11 of 12 fixture passes/);
+assert.match(results, /Retained fixture attempts<\/dt><dd>1 of 3/);
+assert.match(results, /No supported alternative/);
+assert.match(results, /Combined cause coverage<\/dt><dd>N\/A/);
+assert.match(results, /Combined conflicts<\/dt><dd>N\/A/);
+assert.match(results, /Stage durations<\/dt><dd>N\/A/);
+assert.match(results, /Peak memory<\/dt><dd>N\/A/);
+assert.match(results, new RegExp(`${sessionId}#blue-verification-report`));
+assert.doesNotMatch(results, /<form/);
+const emptyResults = render(FixtureResultsView, { session: view, report, telemetry: null });
+assert.match(emptyResults, /No retained fixture monitor/);
+assert.match(emptyResults, /Retained fixture attempts<\/dt><dd>N\/A/);
+const zeroResults = render(FixtureResultsView, { session: view, report, telemetry: {
+  monitor: { ...monitor, sources: { ...monitor.sources, "fixture-crs": progress } },
+  coverage: { ...coverage, status: "inactive", counts: { ...totals, accepted: 0 } },
+  investigations: { ...investigations, groups: [], application_counts: { ...totals, accepted: 0 } },
+} });
+assert.match(zeroResults, /Application observations<\/dt><dd>0/);
+assert.match(zeroResults, /CRS proxy observations<\/dt><dd>0/);
+assert.match(zeroResults, /Unconfirmed groups<\/dt><dd>N\/A \(0 groups\)/);
 const listHtml = render(InvestigationWorkspace, { report: investigations, monitor, mode: "manual" });
 assert.match(listHtml, /Alerts and observation groups/);
 assert.match(listHtml, /Unconfirmed alert/);

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { blueInvestigationsPath, blueMonitoringPath, blueSessionPath } from "../routes";
+import {
+  blueInvestigationsPath, blueMonitoringPath, blueResultsPath, blueSessionPath, isFixtureReviewAnchor, type Route,
+} from "../routes";
 import { ActionButton, EmptyState, LoadingState, Notice } from "../ui";
-import { readFixtureSession, type FixtureScope } from "./api";
+import { readFixtureSession, readFixtureVerificationReport, type FixtureScope, type FixtureStatus, type FixtureVerificationReport } from "./api";
 import { canRetainFixtureRead, FixtureTime, fixtureErrorMessage } from "./BlueSessionViews";
 import {
   readFixtureCoverage, readFixtureInvestigations, readFixtureMonitor,
@@ -9,24 +11,39 @@ import {
 } from "./evidenceApi";
 import { InvestigationWorkspace } from "./InvestigationWorkspace";
 import { MonitoringView } from "./MonitoringView";
+import { FixtureResultsView, type ResultsTelemetry } from "./FixtureResultsView";
 
-type EvidenceView = "monitoring" | "investigations";
+type EvidenceView = NonNullable<Route["blueEvidence"]>;
 type EvidenceRead =
   | { kind: "loading" | "empty" }
   | { kind: "error"; detail: string }
   | { kind: "monitoring"; monitor: FixtureMonitor; coverage: FixtureCoverage; checkedAt: string; refreshError?: string }
+  | { kind: "results"; session: FixtureStatus; report: FixtureVerificationReport; telemetry: ResultsTelemetry | null; checkedAt: string; refreshError?: string }
   | { kind: "investigations"; monitor: FixtureMonitor; report: FixtureInvestigations; mode: FixtureScope["mode"]; checkedAt: string; refreshError?: string };
 
 export function BlueEvidenceNavigation({ sessionId, view, groupId }: {
   sessionId: string; view?: EvidenceView; groupId?: string;
 }) {
+  const [inReview, setInReview] = useState(false);
+  useEffect(() => {
+    if (view) return;
+    function syncLocation() {
+      setInReview(isFixtureReviewAnchor(window.location.hash));
+    }
+    syncLocation();
+    window.addEventListener("hashchange", syncLocation);
+    return () => window.removeEventListener("hashchange", syncLocation);
+  }, [view]);
   return <nav className="blue-evidence-nav" aria-label="Fixture session navigation">
-    <a href={blueSessionPath(sessionId)} aria-current={!view ? "page" : undefined}>Session status</a>
+    <a href={blueSessionPath(sessionId)} aria-current={!view && !inReview ? "page" : undefined}>Session status</a>
     <a href={blueMonitoringPath(sessionId)} aria-current={view === "monitoring" ? "page" : undefined}>Monitoring</a>
     <a href={blueInvestigationsPath(sessionId)} aria-current={view === "investigations" && !groupId ? "page" : undefined}>
       {groupId ? "All investigations" : "Investigations"}
     </a>
-    <a href={`${blueSessionPath(sessionId)}#blue-verification-report`}>Candidate review</a>
+    <a href={`${blueSessionPath(sessionId)}#blue-verification-report`} aria-current={!view && inReview ? "location" : undefined}>
+      Candidate review
+    </a>
+    <a href={blueResultsPath(sessionId)} aria-current={view === "results" ? "page" : undefined}>Results</a>
   </nav>;
 }
 
@@ -41,8 +58,18 @@ export function BlueEvidenceWorkspace({ sessionId, view, groupId }: {
     const controller = new AbortController();
     const { signal } = controller;
     async function load(): Promise<EvidenceRead> {
-      const { session } = await readFixtureSession(sessionId, signal);
+      const status = await readFixtureSession(sessionId, signal);
+      const { session } = status;
       const monitor = await readFixtureMonitor(session.session_id, signal);
+      if (view === "results") {
+        const telemetry = monitor ? {
+          monitor,
+          coverage: await readFixtureCoverage(session.session_id, signal),
+          investigations: await readFixtureInvestigations(session.session_id, signal),
+        } : null;
+        const report = await readFixtureVerificationReport(session.session_id, signal);
+        return { kind: "results", session: status, report, telemetry, checkedAt: new Date().toISOString() };
+      }
       if (!monitor) return { kind: "empty" };
       if (view === "monitoring") {
         const coverage = await readFixtureCoverage(session.session_id, signal);
@@ -69,8 +96,9 @@ export function BlueEvidenceWorkspace({ sessionId, view, groupId }: {
     <BlueEvidenceNavigation sessionId={sessionId} view={view} groupId={groupId} />
     <div className="blue-fixture-heading blue-evidence-toolbar">
       <div>
-        <p>Isolated fixture telemetry. Operational findings and measurements are unavailable.</p>
-        {(state.kind === "monitoring" || state.kind === "investigations") &&
+        <p>{view === "results" ? "Isolated fixture session results." :
+          "Isolated fixture telemetry. Operational findings and measurements are unavailable."}</p>
+        {"checkedAt" in state &&
           <p className="muted">Last read <FixtureTime value={state.checkedAt} /></p>}
       </div>
       <ActionButton variant="secondary" aria-disabled={loading} onClick={() => {
@@ -91,5 +119,6 @@ export function BlueEvidenceWorkspace({ sessionId, view, groupId }: {
     {state.kind === "monitoring" && <MonitoringView monitor={state.monitor} coverage={state.coverage} />}
     {state.kind === "investigations" && <InvestigationWorkspace report={state.report}
       monitor={state.monitor} mode={state.mode} groupId={groupId} />}
+    {state.kind === "results" && <FixtureResultsView session={state.session} report={state.report} telemetry={state.telemetry} />}
   </div>;
 }

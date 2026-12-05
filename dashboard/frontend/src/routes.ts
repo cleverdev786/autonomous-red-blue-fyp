@@ -3,7 +3,7 @@ export const BASE_PATH = "/dashboard";
 export type Section = "Overview" | "Red Team" | "Blue Team";
 export type Route = { path: string; title: string; section: Section | null;
   view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string; blueSetup?: boolean;
-  blueEvidence?: "monitoring" | "investigations"; blueGroupId?: string };
+  blueEvidence?: "monitoring" | "investigations" | "results"; blueGroupId?: string };
 
 export const assessmentPath = (id: string) => `${BASE_PATH}/red-team/assessments/${encodeURIComponent(id)}`;
 export const blueRoute: Route = {
@@ -12,13 +12,16 @@ export const blueRoute: Route = {
 export const blueSessionPath = (id: string) => `${blueRoute.path}/sessions/${encodeURIComponent(id)}`;
 export const blueSetupPath = `${blueRoute.path}/setup`;
 export const blueMonitoringPath = (id: string) => `${blueSessionPath(id)}/monitoring`;
+export const blueResultsPath = (id: string) => `${blueSessionPath(id)}/results`;
+export const isFixtureReviewAnchor = (hash: string) =>
+  /^#blue-(?:verification-report|fixture-diff|gate-outcomes|attempt-history|patch-line-\d+)$/.test(hash);
 export const blueInvestigationsPath = (id: string, groupId?: string) =>
   `${blueSessionPath(id)}/investigations${groupId ? `/${encodeURIComponent(groupId)}` : ""}`;
 const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const fixtureIdPattern = new RegExp(`^${UUID}$`, "i");
 export const isFixtureId = (value: unknown): value is string =>
   typeof value === "string" && fixtureIdPattern.test(value);
-const blueSessionRoute = new RegExp(`^${blueRoute.path}/sessions/(${UUID})(?:/(monitoring)|/(investigations)(?:/(${UUID}))?)?$`, "i");
+const blueSessionRoute = new RegExp(`^${blueRoute.path}/sessions/(${UUID})(?:/(monitoring|results)|/(investigations)(?:/(${UUID}))?)?$`, "i");
 
 export const primaryRoutes: Route[] = [
   { path: `${BASE_PATH}/`, title: "Overview", section: "Overview", view: "Overview" },
@@ -34,9 +37,10 @@ export function resolveRoute(pathname: string): Route {
     section: "Red Team", view: "Red Team", assessmentId: workspace[1] };
   const blue = canonical.match(blueSessionRoute);
   if (blue) {
-    const [, blueSessionId, monitoring, investigations, blueGroupId] = blue;
-    const blueEvidence = monitoring ? "monitoring" : investigations ? "investigations" : undefined;
-    const title = monitoring ? "Fixture monitoring" : blueGroupId ? "Fixture investigation"
+    const [, blueSessionId, surface, investigations, blueGroupId] = blue;
+    const page = surface?.toLowerCase();
+    const blueEvidence = page === "monitoring" || page === "results" ? page : investigations ? "investigations" : undefined;
+    const title = page === "monitoring" ? "Fixture monitoring" : page === "results" ? "Fixture results" : blueGroupId ? "Fixture investigation"
       : investigations ? "Fixture investigations" : "Blue fixture session";
     return { ...blueRoute, path: canonical, title, blueSessionId, blueEvidence, blueGroupId };
   }

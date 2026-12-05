@@ -6,9 +6,9 @@ import type { FixtureAttemptHistory, FixtureVerificationReport } from "./api";
 const gateNames = ["Authorization", "Provenance", "Diff scope", "Candidate integrity", "Build and runtime health",
   "Baseline reproduction", "Candidate behavior", "Generated evidence check", "Legitimate behavior",
   "Regression", "Isolation", "Evidence integrity"];
-const gateLabels = { fixture_pass: "Fixture pass", failed: "Failed", inconclusive: "Inconclusive",
+export const gateLabels = { fixture_pass: "Fixture pass", failed: "Failed", inconclusive: "Inconclusive",
   blocked: "Blocked", cancelled: "Cancelled", not_run: "Not run" } as const;
-const unresolvedLabels = { unsupported: "Unsupported pattern", ambiguous: "Ambiguous root cause",
+export const unresolvedLabels = { unsupported: "Unsupported pattern", ambiguous: "Ambiguous root cause",
   no_supported_alternative: "No supported alternative", budget_exhausted: "Attempt budget exhausted",
   inconclusive: "Inconclusive verification" } as const;
 
@@ -21,7 +21,7 @@ function CandidatePatch({ candidate, identity }: Pick<FixtureVerificationReport,
   let inHunk = false;
   return <section className="panel blue-patch-panel" aria-labelledby="blue-fixture-diff">
     <div className="blue-fixture-heading">
-      <h3 id="blue-fixture-diff">Candidate patch</h3>
+      <h3 id="blue-fixture-diff" tabIndex={-1}>Candidate patch</h3>
       <span className="blue-patch-totals">{candidate.insertions} added · {candidate.deletions} removed</span>
     </div>
     <dl className="blue-fixture-details blue-patch-identity">
@@ -45,7 +45,8 @@ function CandidatePatch({ candidate, identity }: Pick<FixtureVerificationReport,
         if (fileHeader || hunkHeader) inHunk = hunkHeader;
         const kind = fileHeader ? "file" : hunkHeader ? "hunk" : !inHunk ? "meta"
           : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "context";
-        return <span key={index} id={fileHeader ? `blue-patch-line-${index}` : undefined} data-line={kind}>
+        return <span key={index} id={fileHeader ? `blue-patch-line-${index}` : undefined}
+          tabIndex={fileHeader ? -1 : undefined} data-line={kind}>
           {line}{index < lines.length - 1 ? "\n" : ""}
         </span>;
       })}</code>

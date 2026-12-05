@@ -22,6 +22,10 @@ assert.equal(investigation.blueSessionId, fixtureId);
 assert.equal(investigation.blueGroupId, groupId);
 assert.equal(resolveRoute(blueInvestigationsPath(fixtureId, "bad/id")).notFound, true);
 assert.equal(resolveRoute(blueMonitoringPath(fixtureId) + "/extra").notFound, true);
+const resultsPath = `${blueSessionPath(fixtureId)}/results`;
+assert.equal(resolveRoute(resultsPath).blueEvidence, "results");
+assert.equal(resolveRoute(resultsPath).blueSessionId, fixtureId);
+assert.equal(resolveRoute(`${resultsPath}/${groupId}`).notFound, true);
 for(const path of ["/dashboard/red-team/assessments/bad%2Fid","/dashboard/assessments","/dashboard/findings","/dashboard/remediation","/dashboard/reports","/dashboard/reports/audit","/dashboard/system","/dashboard/blue-team/sessions/bad%2Fid","/api/health"])
   assert.equal(resolveRoute(path).notFound,true,path);
 console.log("Overview/Red routes and assessment deep links: PASS");

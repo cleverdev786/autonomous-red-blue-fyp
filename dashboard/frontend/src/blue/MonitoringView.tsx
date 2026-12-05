@@ -10,7 +10,7 @@ export const sourceLabels: Record<FixtureSource, string> = {
 };
 export const monitorLabels = { active: "Active", stopped: "Stopped", cancelled: "Cancelled",
   expired: "Expired", revoked: "Revoked" } as const;
-const coverageLabels: Record<CoverageStatus, string> = {
+export const coverageLabels: Record<CoverageStatus, string> = {
   out_of_scope: "Out of scope",
   missing: "Missing source",
   pending: "Pending",

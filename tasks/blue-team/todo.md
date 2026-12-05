@@ -1159,7 +1159,19 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** frontend result view, read model.
 
-**Evidence:** pending.
+**Fixture slice verified (2026-12-05).** The owner authorized B54 under the fixture-backed demo sequence. The session Results route reuses the authenticated session, monitoring, coverage, investigation and verification reads. It shows retained observation counts, unconfirmed groups, attempts, rejection and unresolved reasons alongside the labelled preset gate outcomes. Fixture passes grant zero operational gate credit. Unavailable timings, resource metrics, operational funnel counts, Red coverage, combined coverage and combined conflicts display N/A. Retained zeros remain visible and an empty denominator shows N/A with the group count.
+
+**Verification.** The route, fixture rendering and completed-proxy zero-count checks failed before their implementations. All 11 frontend checks, the TypeScript/Vite build and 115 focused offline Python checks passed. Isolated Edge verification matched the UI to persisted inert records, checked both modes, deep links, back, reload, keyboard navigation, missing telemetry, and recovery and denial using simulated read failures. Five axe scans returned zero violations. Widths from 320 to 1440 px had no page overflow. Screenshots cover desktop and mobile in both themes and missing telemetry. Blue browser requests were GET-only, and the observed fixture records matched before and after.
+
+**Regression and review.** The separate Red read API and route shell run passed 29 checks. The isolated broader regression passed 781 tests, with five live opt-in skips and 12 replay, candidate-behavior or Compose cases deselected. Standards and specification review found no remaining fixture-scope blocker after correcting the proxy zero-count case. `git diff --check` passed.
+
+**Broader regression selection.** With the existing B07 tooling and isolated wrapper, pytest collected 798 cases and selected 786. The 12 deselections were:
+
+- Five executor and replay cases from `test_registered_tests_produce_deterministic_evidence` (three cases), `test_executor_request_ids_correlate_with_application_logs`, and `test_admitted_operation_returns_actual_scoped_receipt`.
+- Three candidate-behavior cases from `test_offline_sqlalchemy_regression_is_bound_to_the_draft`, `test_sqlite_binding_preserves_cursor_and_matches_legitimate_values`, and `test_sqlalchemy_binding_preserves_mapping_and_split_query_comments`.
+- Four cases that invoke Compose from `test_default_compose_unchanged_and_no_zap_without_profile`, `test_zap_only_shares_private_target_network_and_no_host_egress`, `test_compose_overlay_preserves_base_lab_security_properties`, and `test_no_docker_socket_or_host_bind_mounts_even_in_overlay`.
+
+**Remaining acceptance.** The owner accepted the B54 fixture slice on 2026-12-05. Full B54 stays open pending B53 and B44 and operational results from actual runs. Reproducible experiment exports remain under B71.
 
 ### B55 — Responsive and accessibility polish
 - [ ] **Complete**
@@ -1174,7 +1186,13 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** Blue CSS/components only; shared changes require regression.
 
-**Evidence:** pending.
+**Fixture slice verified (2026-12-05).** The owner authorized B55 under the fixture-backed demo sequence. History rows reflow with mode, authorization and expiry visible on narrow screens. Standalone setup and expired or revoked scope recovery link to the existing explicit confirmation. Review links identify the current section, and patch, gate, attempt and changed-file anchors receive focus after navigation or reload. Scope and report freshness explain disabled decisions. Rejection errors are associated with the reason field, and explicit fixture rejection and revocation return focus to their feedback. The changes use existing MARS tokens and controls.
+
+**Verification.** The history and patch-focus checks failed before their fixes. An isolated browser regression also reproduced lost focus on a nested review link after reload. All 11 frontend checks, the TypeScript/Vite production build, 144 focused offline Python checks including Red reads and fixture denials, and `git diff --check` passed. The combined B54–B55 pre-commit run repeated the B54 selection with 781 passes, five live opt-in skips and the same 12 deselections. Standards and specification review found no remaining fixture-scope blocker.
+
+**Browser evidence.** Isolated Edge used persisted inert fixture records and checked history, candidate review, monitoring, investigations and results in both themes across ten widths from 320 to 1920 px, including the shell breakpoint and 200%/400% equivalent reflow widths. No whole-page overflow or clipped controls were observed. Browser magnification was exercised at 200%, and measured history, diff and gate text contrast ranged from 5.01:1 to 15.61:1. Twenty axe scans returned zero violations. Keyboard checks covered drawer focus trapping and Escape, explicit scope confirmation, deep links and reload, stale/retry feedback, owner denial, and persisted fixture rejection and revocation. The only Blue writes from the browser were the two explicit commands on one disposable test session. Other observed fixture records matched before and after. Desktop and mobile screenshots were captured in both themes.
+
+**Remaining acceptance.** Full B55 stays open for operational paths that depend on B53 and B54. Fixture browser evidence grants zero operational authority.
 
 > Checkpoint after B55: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
