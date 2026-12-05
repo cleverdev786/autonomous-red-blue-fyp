@@ -581,7 +581,30 @@ The two observation containers started with empty runtime state. Before and afte
 
 **Handoff verification.** The 15 focused cases passed, covering exact contents and identity, mismatched attempts and receipts, changed bytes, extra files and links, revoked authority, and cleanup. The broader isolated regression run with B07 LibCST passed 712 tests with four live opt-ins skipped and three synthetic candidate-execution tests deselected. Four ZAP configuration tests that read YAML directly also passed. The four tests that invoke Docker Compose were excluded. Ruff lint, Ruff format and `git diff --check` passed. The descriptor and validation checks satisfy zero candidate gates.
 
-**Open acceptance.** The generated artifact checks benign fixture behavior. Qualified evidence-derived test generation, actual-candidate runtime isolation, and independent baseline-fail/candidate-pass evidence bound to the exact candidate (G8) remain outstanding. The previous Docker authorization covered disposable benign fixtures only.
+**Exact draft runtime isolation (2026-12-05).** The [opt-in B18 test](../../tests/test_blue_b18_runtime.py) ran the real Store source from pinned revision `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f` with the SQLAlchemy change and its generated benign artifact. It kept the generated draft open through the B18 handoff. The source was real and the confirmation, baseline runtime identity and grant callbacks were qualification fixtures.
+
+| Observed identity | Value |
+| --- | --- |
+| Draft attempt | `refs/heads/blue/85a2fea9b694466ba47f066777309bc4/75e44309be5547b9a119c8e6e6bcd302/896c1053ce5a434d9d6c7d3f20c33f22` |
+| Imported baseline tree / candidate tree | `d0249ff4da660d6f72858a6065f88f3a369ed939` / `b0424368371546cf54edc47182990dc9b2e0a88d` |
+| Patch SHA-256 | `538c0a67fbd7297ea9652b7b9efaa7e5064c837a56231308ab3e64e75f9640e8` |
+| Generated artifact SHA-256 | `8138cac5bcddfc060353f87f570660e6101b60a5dcad5744736d704fde8018bf` |
+| Mounted manifest SHA-256 | `176f502cf760fbe11061850b51df4b253ffe84ef33a7b6647c2a576d071a95bc` |
+| B07 image / platform | `sha256:b16d5ddf5a175e348fc7f8d63daa9f0d42e83d80235c6bd176d0f27ac70a5424` / Linux AMD64 |
+| Docker container | `ec5ac77aef9ea06ef8963ba44756375918aa011ae6c1c8d4f24a013291038529` |
+
+Docker Engine 29.7.2 inspection matched the container, image, command and draft labels before startup and after exit. The in-container probe matched all 16 files before importing the Store, observed UID/GID 10001, no effective capabilities, seccomp, no-new-privileges and loopback only, and received `EROFS` for source and root write probes. The process observed cgroup limits of 0.5 CPU, 256 MiB and 64 PIDs. Docker inspection confirmed the 8 MiB runtime and 16 MiB temporary tmpfs mounts, bounded logs, no published ports or shared IPC, and that the source was the sole bind. The Store health handler succeeded, the container exited 0, protected verifier and schema hashes matched before and after, and the verifier assets and Docker socket were absent from the candidate runtime. The container was removed, the source export was deleted, and container, image, network and volume inventories matched the pre-run inventories.
+
+```sh
+b18_tool_packages=$("$MARS_B07_TOOLS_PYTHON" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  env MARS_RUN_BLUE_B18_ISOLATION=1 PYTHONPATH="$b18_tool_packages" \
+  .venv/bin/python -m pytest -q -s tests/test_blue_b18_runtime.py
+```
+
+**Qualification and regression results.** The opt-in Docker test passed. The focused offline suite passed 145 tests with two Docker opt-ins skipped and three synthetic candidate-execution tests deselected. Ruff lint, Ruff format and `git diff --check` passed.
+
+**Open acceptance.** This run establishes benign runtime isolation for the exact draft and configuration above. The generated artifact was mounted and hashed. Its behavior, the original registered replay, and protected independent evaluation were outside this run. Fresh operational confirmation, qualified evidence-derived test generation and independent baseline-fail/candidate-pass evidence (G8) remain outstanding. No candidate gate was credited. B18, G8 and B19 remain open, and all G1–G12 requirements still apply.
 
 ### B19 — Independent verification report slice
 - [ ] **Complete**

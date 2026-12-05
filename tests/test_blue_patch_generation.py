@@ -13,7 +13,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from agents.blue.contracts import SourceSite
-from agents.blue.patch_generation import generate_candidate
+from agents.blue.patch_generation import generate_candidate, stage_candidate
+from infrastructure.blue.candidate_executor import candidate_source_mount
 from orchestrator.blue_policy import CandidateDenied, CandidateScope
 from services.blue.candidate_repository import CandidateRepository
 from tests.test_blue_code_analysis import (
@@ -504,3 +505,36 @@ def test_scoped_writer_rejects_replaced_worktree_entry(snapshot_factory, tmp_pat
         _generate(snapshot, prepared, cause.site, repository, scope)
     assert external.read_bytes() == b"# protected fixture\n"
     assert not list(root.glob("blue-branch-*"))
+
+
+@pytest.fixture
+def staged_store_draft(tmp_path):
+    snapshot = pinned_store_snapshot()
+    prepared = _request(snapshot, ("lookup", "POST", "/scenarios/sql-injection/login", "username"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    request, (finding,) = prepared
+    repository, scope = _store(tmp_path / "store", snapshot, request, cause.site)
+    scope = scope.model_copy(update={"generated_paths": (OFFLINE_REGRESSION_PATH,)})
+    with stage_candidate(
+        snapshot,
+        request,
+        cause.site,
+        repository,
+        scope,
+        read_confirmed=lambda session, key: (
+            finding if (session, key) == (request.scope_id, finding.finding_id) else None
+        ),
+        authorize_analysis=lambda *_: None,
+        include_offline_regression=True,
+    ) as (draft, candidate):
+        yield draft, candidate
+
+
+def test_staged_store_draft_can_be_handed_off_with_generated_test(staged_store_draft):
+    draft, candidate = staged_store_draft
+    with candidate_source_mount(candidate, draft.delta) as mount:
+        source = Path(mount["source"])
+        assert draft.delta.paths == (draft.site.path, OFFLINE_REGRESSION_PATH)
+        [test] = draft.delta.generated_tests
+        assert sha256((source / test.path).read_bytes()).hexdigest() == test.sha256
+    assert not source.exists()

@@ -33,6 +33,7 @@ def main():
             "RUN_DOCKER_ISOLATION_TESTS",
             "RUN_LIVE_RECEIPT_TESTS",
             "MARS_RUN_BLUE_B14_ISOLATION",
+            "MARS_RUN_BLUE_B18_ISOLATION",
             "PYTEST_ADDOPTS",
         ):
             env.pop(key, None)
