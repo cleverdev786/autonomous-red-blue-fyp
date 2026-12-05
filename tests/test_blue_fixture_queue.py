@@ -1,4 +1,6 @@
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from multiprocessing import get_all_start_methods, get_context
 from uuid import uuid4
@@ -151,6 +153,79 @@ def test_lease_expiry_is_terminal_and_never_redelivers(fixture_queue):
         queue.complete(*owner, leased.operation_id, leased.lease_id)
     assert queue.claim_next(*owner).operation_id == second.operation_id
     assert queue.get(*owner, first.operation_id).state == "expired"
+
+
+@pytest.mark.parametrize("observe", ["get", "admit", "cancel", "complete"])
+def test_elapsed_lease_stays_terminal_without_a_new_claim(fixture_queue, observe):
+    sessions, queue, authorize, now = fixture_queue
+    owner = authorize("alice")
+    queue.admit(*owner, job("one"))
+    leased = queue.claim_next(*owner)
+    now[0] += timedelta(seconds=30)
+
+    before = sessions.database_path.read_bytes()
+    with pytest.raises(BlueFixtureDenied, match="session_not_found"):
+        queue.get("bob", owner[1], leased.operation_id)
+    assert sessions.database_path.read_bytes() == before
+
+    expired = leased.model_copy(update={"state": "expired"})
+    if observe == "get":
+        assert queue.get(*owner, leased.operation_id) == expired
+    elif observe == "admit":
+        assert queue.admit(*owner, job("one")) == expired
+    elif observe == "cancel":
+        with pytest.raises(BlueFixtureDenied, match="fixture_job_terminal"):
+            queue.cancel(*owner, leased.operation_id)
+    else:
+        with pytest.raises(BlueFixtureDenied, match="fixture_lease_inactive"):
+            queue.complete(*owner, leased.operation_id, leased.lease_id)
+
+    now[0] -= timedelta(seconds=1)
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        queue = BlueFixtureQueue(reopened)
+        assert queue.get(*owner, leased.operation_id) == expired
+        assert queue.admit(*owner, job("one")) == expired
+        with pytest.raises(BlueFixtureDenied, match="fixture_lease_inactive"):
+            queue.complete(*owner, leased.operation_id, leased.lease_id)
+        assert queue.claim_next(*owner) is None
+
+
+def test_failed_completion_rolls_back_and_reopen_preserves_the_committed_result(fixture_queue):
+    sessions, queue, authorize, now = fixture_queue
+    owner = authorize("alice")
+    other = authorize("bob")
+    admitted = queue.admit(*owner, job("one"))
+    waiting = queue.admit(*other, job("two"))
+    leased = queue.claim_next(*owner)
+
+    with closing(sqlite3.connect(sessions.database_path)) as db, db:
+        # FAIL leaves the statement's update in the transaction for the caller to roll back.
+        db.execute("""
+            CREATE TRIGGER fail_completion AFTER UPDATE OF state ON fixture_jobs
+            WHEN NEW.state = 'completed'
+            BEGIN SELECT RAISE(FAIL, 'fixture write fault'); END;
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="fixture write fault"):
+        queue.complete(*owner, admitted.operation_id, leased.lease_id)
+
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        queue = BlueFixtureQueue(reopened)
+        assert queue.get(*owner, admitted.operation_id) == leased
+        assert queue.claim_next(*other) is None
+        with closing(sqlite3.connect(sessions.database_path)) as db, db:
+            db.execute("DROP TRIGGER fail_completion")
+        # Simulate loss of the acknowledgement after the committed write.
+        queue.complete(*owner, admitted.operation_id, leased.lease_id)
+
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        queue = BlueFixtureQueue(reopened)
+        completed = leased.model_copy(update={"state": "completed"})
+        assert queue.get(*owner, admitted.operation_id) == completed
+        assert queue.admit(*owner, job("one")) == completed
+        with pytest.raises(BlueFixtureDenied, match="fixture_lease_inactive"):
+            queue.complete(*owner, admitted.operation_id, leased.lease_id)
+        assert queue.claim_next(*owner) is None
+        assert queue.claim_next(*other).operation_id == waiting.operation_id
 
 
 def test_revocation_and_expiry_are_rechecked_after_admission(fixture_queue):

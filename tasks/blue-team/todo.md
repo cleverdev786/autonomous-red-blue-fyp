@@ -1258,7 +1258,20 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** tests/blue reliability/integration.
 
-**Evidence:** pending.
+**Fixture scope (2026-12-05).** The owner authorized B61 under the fixture-backed demo sequence. The [fixture queue](../../services/blue/queue.py) persists an elapsed lease as expired when an authorized owner operation observes it, including a lookup, duplicate admission, completion or cancellation. An observed expiry survives store reopen and a subsequent clock rollback. The queue remains a fixture service without an HTTP route. Fixture evidence grants zero operational gate credit under [G1–G12](remediation-policy.md#mandatory-gates).
+
+| Fault | Fixture evidence |
+|---|---|
+| Interrupted completion and lost acknowledgement | A [SQLite write fault](../../tests/test_blue_fixture_queue.py) rolls back the completion and preserves the exact active lease and slot. A committed completion survives reopen when its response is discarded. Duplicate admission returns that result, and stale completion and redelivery are denied. |
+| Lease expiry, duplicate work, cancellation and quota | [Queue tests](../../tests/test_blue_fixture_queue.py) cover elapsed lease retirement, foreign-owner denial with an unchanged store, single-slot release, concurrent duplicate admission, queued and leased cancellation, revocation and the existing three-job budget. Cancelled jobs still count against the budget. |
+| Missing or malformed logs | [Monitoring tests](../../tests/test_blue_fixture_monitoring.py) inject a source outage and preserve the last cursor and observations across reopen. An explicit poll with the retained anchor resumes without duplication. Existing cases cover missing anchors, malformed records, absent proxy coverage and cancellation or revocation of monitoring. |
+| Missing tool, missing inputs and timeout | An [injected LibCST import failure](../../tests/test_blue_patch_generation.py) returns `qualified_libcst_unavailable` before candidate staging in the qualified tooling environment. [Handoff tests](../../tests/test_blue_fixture_handoffs.py) cover unavailable or conflicting source evidence. [Report tests](../../tests/test_blue_verification.py) preserve timeout and missing-evidence outcomes and deny forged or mismatched observations. |
+
+**Focused verification and review.** The first expiry regression failed on stale lease state. All four clock-rollback cases then failed before expiry was made durable. The final focused run passed 184 tests, including Red API security and reads. Ruff lint and formatting, all 11 frontend checks and the TypeScript/Vite build passed. Sol High specification and security review found no remaining fixture-scope blocker after the durability and missing-tool test refinements. The standards review confirmed reuse of the existing fixture transaction and no schema migration.
+
+**Broader verification.** The [isolated wrapper](qualification/run_isolated.py) ran with the B07 LibCST tooling in a separate network namespace with `/run` masked. The final regression passed 792 tests with five live opt-in skips and the same 12 deselections listed under B54, covering eight replay or candidate-behavior cases and four Compose invocations. `git diff --check` passed.
+
+**Remaining acceptance.** B61 stays open pending B42 and B45, separately approved real restart and Git crash-window reconciliation, and operational evidence for approval waiting, resource limits, owned cleanup, combined conflicts and the remaining frozen fault cases. Lease rollback resistance here starts when expiry is observed while the scope is valid. Clock rollback across authorization expiry remains open. B18, G8 and B19 remain open. B62 stays deferred.
 
 > Checkpoint after B61: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 

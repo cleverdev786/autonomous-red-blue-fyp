@@ -1,7 +1,7 @@
 """Admit and reserve inert fixture records in the owned Blue database."""
 
 import sqlite3
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 from schemas.blue_team_state import BlueFixtureJob, BlueFixtureJobRequest
@@ -42,18 +42,39 @@ class BlueFixtureQueue:
             """)
 
     @staticmethod
-    def _load(db: sqlite3.Connection, session_id: UUID, operation_id: UUID) -> BlueFixtureJob:
+    def _expire_if_elapsed(
+        db: sqlite3.Connection, row: sqlite3.Row, now: datetime
+    ) -> BlueFixtureJob:
+        job = BlueFixtureJob.model_validate(dict(row))
+        if (
+            job.state == "leased"
+            and job.lease_expires_at is not None
+            and job.lease_expires_at <= now
+        ):
+            # Persist the terminal state before reporting it so a clock rollback cannot revive it.
+            db.execute(
+                "UPDATE fixture_jobs SET state = 'expired' WHERE operation_id = ? AND state = 'leased'",
+                (row["operation_id"],),
+            )
+            return job.model_copy(update={"state": "expired"})
+        return job
+
+    @classmethod
+    def _load(
+        cls, db: sqlite3.Connection, session_id: UUID, operation_id: UUID, now: datetime
+    ) -> BlueFixtureJob:
         row = db.execute(
             "SELECT * FROM fixture_jobs WHERE session_id = ? AND operation_id = ?",
             (str(session_id), str(operation_id)),
         ).fetchone()
         if row is None:
             raise BlueFixtureDenied("fixture_job_not_found")
-        return BlueFixtureJob.model_validate(dict(row))
+        return cls._expire_if_elapsed(db, row, now)
 
     def get(self, operator: str, session_id: UUID, operation_id: UUID) -> BlueFixtureJob:
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, _):
-            return self._load(db, session_id, operation_id)
+        """Return an owned job and retire an elapsed lease in the same transaction."""
+        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+            return self._load(db, session_id, operation_id, now)
 
     def admit(
         self,
@@ -61,13 +82,13 @@ class BlueFixtureQueue:
         session_id: UUID,
         request: BlueFixtureJobRequest,
     ) -> BlueFixtureJob:
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, _):
+        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
             existing = db.execute(
                 "SELECT * FROM fixture_jobs WHERE session_id = ? AND subject = ? AND input_version = ?",
                 (str(session_id), request.subject, request.input_version),
             ).fetchone()
             if existing is not None:
-                job = BlueFixtureJob.model_validate(dict(existing))
+                job = self._expire_if_elapsed(db, existing, now)
                 if job.state == "cancelled":
                     raise BlueFixtureDenied("fixture_job_cancelled")
                 return job
@@ -85,7 +106,7 @@ class BlueFixtureQueue:
                 """,
                 (str(operation_id), str(session_id), request.subject, request.input_version),
             )
-            return self._load(db, session_id, operation_id)
+            return self._load(db, session_id, operation_id, now)
 
     def claim_next(self, operator: str, session_id: UUID) -> BlueFixtureJob | None:
         with self._sessions._authorized_transaction(operator, session_id) as (db, session, now):
@@ -126,7 +147,7 @@ class BlueFixtureQueue:
                     str(operation_id),
                 ),
             )
-            return self._load(db, session_id, operation_id)
+            return self._load(db, session_id, operation_id, now)
 
     def complete(
         self,
@@ -136,35 +157,35 @@ class BlueFixtureQueue:
         lease_id: UUID,
     ) -> BlueFixtureJob:
         with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
-            job = self._load(db, session_id, operation_id)
+            job = self._load(db, session_id, operation_id, now)
             if (
-                job.state != "leased"
-                or job.lease_id != lease_id
-                or job.lease_expires_at is None
-                or job.lease_expires_at <= now
+                job.state == "leased"
+                and job.lease_id == lease_id
+                and job.lease_expires_at is not None
             ):
-                raise BlueFixtureDenied("fixture_lease_inactive")
-            db.execute(
-                """
-                UPDATE fixture_jobs SET state = 'completed'
-                WHERE operation_id = ? AND state = 'leased' AND lease_id = ?
-                """,
-                (str(operation_id), str(lease_id)),
-            )
-            return self._load(db, session_id, operation_id)
+                db.execute(
+                    """
+                    UPDATE fixture_jobs SET state = 'completed'
+                    WHERE operation_id = ? AND state = 'leased' AND lease_id = ?
+                    """,
+                    (str(operation_id), str(lease_id)),
+                )
+                return self._load(db, session_id, operation_id, now)
+        # Deny after transaction exit so any expiry observed under valid scope is durable.
+        raise BlueFixtureDenied("fixture_lease_inactive")
 
     def cancel(self, operator: str, session_id: UUID, operation_id: UUID) -> BlueFixtureJob:
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, _):
-            job = self._load(db, session_id, operation_id)
+        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+            job = self._load(db, session_id, operation_id, now)
             if job.state == "cancelled":
                 return job
-            if job.state not in {"queued", "leased"}:
-                raise BlueFixtureDenied("fixture_job_terminal")
-            db.execute(
-                """
-                UPDATE fixture_jobs SET state = 'cancelled'
-                WHERE operation_id = ? AND state IN ('queued', 'leased')
-                """,
-                (str(operation_id),),
-            )
-            return self._load(db, session_id, operation_id)
+            if job.state in {"queued", "leased"}:
+                db.execute(
+                    """
+                    UPDATE fixture_jobs SET state = 'cancelled'
+                    WHERE operation_id = ? AND state IN ('queued', 'leased')
+                    """,
+                    (str(operation_id),),
+                )
+                return self._load(db, session_id, operation_id, now)
+        raise BlueFixtureDenied("fixture_job_terminal")

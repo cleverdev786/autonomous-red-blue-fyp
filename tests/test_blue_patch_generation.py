@@ -1,6 +1,7 @@
 import ast
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
@@ -113,6 +114,27 @@ def _read_draft(snapshot, draft, root):
         timeout=10,
     )
     return path.read_bytes()
+
+
+def test_missing_qualified_tool_stops_before_candidate_staging(
+    snapshot_factory, tmp_path, monkeypatch
+):
+    snapshot = snapshot_factory(**_sqlalchemy_sources())
+    prepared = _request(snapshot, ("lookup", "POST", "/audit/lookup", "key"))
+    [cause] = _analyze(snapshot, prepared, authorize=lambda *_: None).root_causes
+    request, _ = prepared
+    root = tmp_path / "store"
+    repository, scope = _store(root, snapshot, request, cause.site)
+    before = sorted(root.iterdir())
+    staging = Mock(side_effect=AssertionError("candidate staging was reached"))
+    monkeypatch.setattr(repository, "staged_source_edit", staging)
+    monkeypatch.delitem(sys.modules, "infrastructure.blue.sql_value_binding", raising=False)
+    monkeypatch.setitem(sys.modules, "libcst", None)
+
+    with pytest.raises(CandidateDenied, match="qualified_libcst_unavailable"):
+        _generate(snapshot, prepared, cause.site, repository, scope)
+    staging.assert_not_called()
+    assert sorted(root.iterdir()) == before
 
 
 def test_supplied_binding_spec_is_rendered_and_bound_to_the_runtime_export(

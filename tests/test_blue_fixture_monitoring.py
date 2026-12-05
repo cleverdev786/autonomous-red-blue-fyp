@@ -3,7 +3,11 @@ from multiprocessing import get_all_start_methods, get_context
 
 import pytest
 
-from infrastructure.blue.monitoring_source import DockerLabMonitoringSource, StdoutRecord
+from infrastructure.blue.monitoring_source import (
+    DockerLabMonitoringSource,
+    SourceUnavailable,
+    StdoutRecord,
+)
 from schemas.blue_monitoring import (
     FinishFixtureMonitoring,
     FixtureMonitoringCheckpoint,
@@ -174,6 +178,7 @@ class FixtureLabSource(DockerLabMonitoringSource):
     def __init__(self):
         self.lines = ()
         self.reads = 0
+        self.unavailable = False
 
     def identity(self, container_id, session_id):
         return "fixture-runtime-start"
@@ -183,6 +188,8 @@ class FixtureLabSource(DockerLabMonitoringSource):
         self.reads += 1
         assert started == "fixture-runtime-start"
         assert since == "2026-12-04T00:00:00+00:00"
+        if self.unavailable:
+            raise SourceUnavailable
         return tuple(
             line
             if isinstance(line, StdoutRecord)
@@ -298,6 +305,45 @@ def http_event(event_id):
         b'{"schema_version":"1.0","component":"vulnerable-store","event_type":"http_request",'
         b'"request_id":"same-request-id","event_id":"' + event_id + b'"}'
     )
+
+
+@pytest.mark.parametrize("fixture_monitoring", ["fixture-application"], indirect=True)
+def test_log_outage_preserves_observations_and_resumes_only_on_explicit_poll(fixture_monitoring):
+    sessions, started, now = fixture_monitoring
+    owner = OPERATOR, started.session_id
+    source = FixtureLabSource()
+    source.lines = (stdout(1, http_event(b"retained-event")),)
+    collector = BlueLabCollector(BlueFixtureMonitoring(sessions), source)
+    collector.start(*owner, "a" * 64)
+    collector.poll(*owner)
+    recorded = collector.observations(*owner)
+
+    source.unavailable = True
+    failed = collector.poll(*owner)
+    assert failed.sources["fixture-application"].status == "unavailable"
+    assert failed.sources["fixture-application"].cursor == 1
+    assert source.reads == 2
+
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        monitor = BlueFixtureMonitoring(reopened)
+        collector = BlueLabCollector(monitor, source)
+        assert monitor.read(*owner) == failed
+        unavailable = collector.observations(*owner)
+        assert unavailable.progress == failed.sources["fixture-application"]
+        assert unavailable.observations == recorded.observations
+        assert unavailable.counts == recorded.counts
+        assert source.reads == 2
+
+        source.unavailable = False
+        source.lines += (stdout(2, http_event(b"resumed-event")),)
+        recovered = collector.poll(*owner)
+        assert recovered.sources["fixture-application"].status == "available"
+        assert recovered.sources["fixture-application"].cursor == 2
+        report = collector.observations(*owner)
+        assert report.observations[:1] == recorded.observations
+        assert report.counts.accepted == 2
+        assert report.counts.duplicates == 0
+        assert source.reads == 3
 
 
 @pytest.mark.parametrize("fixture_monitoring", ["fixture-application"], indirect=True)
@@ -652,7 +698,6 @@ def test_b33_proxy_associations_do_not_upgrade_scores_or_hide_unmatched_alerts(f
     "fixture_monitoring", [("fixture-application", "fixture-crs")], indirect=True
 )
 def test_b32_links_detection_only_evidence_and_fails_closed_on_lost_source(fixture_monitoring):
-    from infrastructure.blue.monitoring_source import SourceUnavailable
     from services.blue.crs_monitoring import BlueCRSCollector
 
     sessions, started, now = fixture_monitoring
