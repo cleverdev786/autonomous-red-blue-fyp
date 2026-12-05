@@ -1303,7 +1303,19 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Likely areas:** test reports, no unrelated fixes.
 
-**Evidence:** pending.
+**Fixture scope (2026-12-05).** The owner authorized B63 under the fixture-backed demo sequence. This slice records product acceptance evidence against the existing Blue fixture console and Red frontend fixtures. The production frontend and backend code were outside this acceptance-only change.
+
+**Blue browser evidence.** Edge 146 ran the production build against authenticated, persisted Manual and Autonomous fixture sessions in a disposable SQLite store. Each browser run used an owned loopback server and disposable profile in a private network namespace with `/run` masked. At ten widths from 320 to 1920 CSS pixels, history, candidate review, monitoring, investigations and results had no whole-page overflow or clipped tested controls. Twenty-one axe scans across the main matrix and the proxy detail found zero violations. Representative light and dark desktop and mobile captures were inspected. The history layout also supported 2× visual viewport magnification.
+
+**Blue state and isolation evidence.** Browser checks passed the keyboard confirmation gate for session authorization, drawer focus trapping and return, candidate review anchors and reload, persisted rejection and revocation, owner denial, empty monitoring, and investigation-detail reload plus keyboard opening of the linked proxy observation. An injected read failure retained and labelled stale status, blocked review and allowed an explicit refresh. An injected HTTP 422 on rejection submission kept the reason editable. Reload displayed monitoring cancellation stored by the fixture service. Advancing the fixture clock displayed scope expiry. Operational metrics displayed N/A. The first expiry probe used an already-rejected candidate whose report rendered the retained decision. The corrected probe used an unrejected fixture and passed. After login, the only browser writes were the explicit fixture rejection and revocation. The targeted read-only trajectories preserved the store byte-for-byte. Blue fixtures confer zero [G1–G12](remediation-policy.md#mandatory-gates) credit.
+
+**Red browser evidence.** The existing [write-blocking QA surface](../../dashboard/frontend/verification-ui.tsx) exercised synthetic Red dashboard, setup, Manual and Autonomous workspace, empty, error and loading states at 390 and 1440 CSS pixels in both themes. All 28 axe scans reported zero violations. A keyboard check opened and dismissed the evidence dialog and restored focus. Browser network capture recorded zero API requests.
+
+**Red visual finding.** In the synthetic assessment history at 1440 CSS pixels, the long target identifier overlapped the adjacent Mode text by about 50 pixels in both themes. Automated accessibility checks did not detect the overlap. [Backlog item R10](../post-blue-improvements.md) tracks the defect for the application-wide UI/UX improvement phase.
+
+**Offline verification and review.** Three disjoint test selections through the [isolated wrapper](qualification/run_isolated.py) passed 792 tests, including Red application regressions and Blue fixture denials. Five live opt-ins were skipped. The 12 replay, candidate-behavior and Compose cases listed under B54 were excluded before dividing the selection. The runs used the B07 LibCST tooling, private network namespaces and masked `/run`. All 11 frontend checks, the TypeScript/Vite production build and `git diff --check` passed. Sol High specification and security review checked the browser evidence and fixture isolation.
+
+**Remaining acceptance.** Full B63 remains open pending full B55, B62, separately authorized Red live compatibility, and browser acceptance of the operational workflows and states once available. The synthetic Red history overlap remains open. B62 stays deferred and this slice grants no operational execution authority.
 
 > Checkpoint after B63: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
