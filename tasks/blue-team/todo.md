@@ -577,6 +577,10 @@ The two observation containers started with empty runtime state. Before and afte
 
 **Offline verification.** The isolated wrapper with the provisioned B07 LibCST passed 183 focused and regression tests. One opt-in B14 Docker case was skipped. Ruff lint and formatting and `git diff --check` passed.
 
+**Offline candidate handoff (2026-12-05).** The [Blue runtime gateway](../../infrastructure/blue/candidate_executor.py) can obtain a read-only `/source` mount descriptor from a live staged draft handle. The candidate repository pins the validated baseline, attempt, trees, patch and generated-test digests, validates the full private export against that draft, and rechecks export authority and bytes before handoff. The export is removed when the handoff context ends, including on denial or error.
+
+**Handoff verification.** The 15 focused cases passed, covering exact contents and identity, mismatched attempts and receipts, changed bytes, extra files and links, revoked authority, and cleanup. The broader isolated regression run with B07 LibCST passed 712 tests with four live opt-ins skipped and three synthetic candidate-execution tests deselected. Four ZAP configuration tests that read YAML directly also passed. The four tests that invoke Docker Compose were excluded. Ruff lint, Ruff format and `git diff --check` passed. The descriptor and validation checks satisfy zero candidate gates.
+
 **Open acceptance.** The generated artifact checks benign fixture behavior. Qualified evidence-derived test generation, actual-candidate runtime isolation, and independent baseline-fail/candidate-pass evidence bound to the exact candidate (G8) remain outstanding. The previous Docker authorization covered disposable benign fixtures only.
 
 ### B19 — Independent verification report slice

@@ -5,9 +5,10 @@ import os
 import stat
 import subprocess
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from fcntl import LOCK_EX, LOCK_NB, flock
+from functools import partial
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -76,10 +77,26 @@ class CandidateDelta:
 class BranchWorkspace:
     path: Path
     _validate: Callable[[tuple[str, ...]], CandidateDelta] = field(repr=False)
+    _export: Callable[[CandidateDelta], AbstractContextManager[Path]] = field(repr=False)
 
     def validate(self, *, staged_tests: tuple[str, ...] = ()) -> CandidateDelta:
         """Validate and stage the complete tree using the trusted Git index."""
         return self._validate(staged_tests)
+
+
+@dataclass(frozen=True, slots=True)
+class StagedCandidate:
+    path: Path
+    delta: CandidateDelta
+    _export: Callable[[], AbstractContextManager[Path]] = field(repr=False)
+
+    def export(self, expected: CandidateDelta) -> AbstractContextManager[Path]:
+        """Stage a fresh copy of the exact trusted draft while the workspace is open."""
+        if expected.baseline != self.delta.baseline or expected.branch_ref != self.delta.branch_ref:
+            raise CandidateDenied("candidate_export_scope_mismatch")
+        if expected != self.delta:
+            raise CandidateDenied("candidate_export_identity_mismatch")
+        return self._export()
 
 
 def _git(
@@ -185,6 +202,14 @@ def _check_text(content: bytes) -> None:
         raise CandidateDenied("binary_candidate_change")
 
 
+def _write_tree(root: Path, files: dict[str, bytes]) -> None:
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        path.write_bytes(content)
+        path.chmod(0o644)
+
+
 def _write_source_edit(root: Path, path: str, original: bytes, replacement: bytes) -> None:
     components = PurePosixPath(path).parts
     try:
@@ -255,6 +280,28 @@ class CandidateRepository:
         generated_test: tuple[str, bytes] | None = None,
     ) -> CandidateDelta:
         """Apply one bounded edit to a fresh isolated branch workspace."""
+        with self.staged_source_edit(
+            snapshot,
+            scope,
+            path=path,
+            original_sha256=original_sha256,
+            replacement=replacement,
+            generated_test=generated_test,
+        ) as candidate:
+            return candidate.delta
+
+    @contextmanager
+    def staged_source_edit(
+        self,
+        snapshot: SourceSnapshot,
+        scope: CandidateScope,
+        *,
+        path: str,
+        original_sha256: str,
+        replacement: bytes,
+        generated_test: tuple[str, bytes] | None = None,
+    ) -> Iterator[StagedCandidate]:
+        """Keep the validated draft's workspace open for a trusted handoff."""
         staged_tests = ()
         if generated_test is not None:
             test_path, content = generated_test
@@ -282,7 +329,7 @@ class CandidateRepository:
                 GeneratedTestDigest(test_path, sha256(content).hexdigest()),
             ):
                 raise CandidateDenied("generated_test_identity_mismatch")
-            return delta
+            yield StagedCandidate(workspace.path, delta, partial(workspace._export, delta))
 
     def _check_root(self, snapshot: SourceSnapshot) -> None:
         try:
@@ -437,23 +484,36 @@ class CandidateRepository:
         self._check_root(snapshot)
         with TemporaryDirectory(prefix="blue-branch-", dir=self._root) as directory:
             worktree = Path(directory) / "source"
-            for name, content in sources.items():
-                path = worktree / name
-                path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-                path.write_bytes(content)
-                path.chmod(0o644)
+            _write_tree(worktree, sources)
             with self._locked():
                 baseline_ref, base_commit, base_tree = self._allocate(snapshot, scope, sources)
 
-            def validate(staged_tests: tuple[str, ...]) -> CandidateDelta:
+            def validate(staged_tests: tuple[str, ...], path: Path = worktree) -> CandidateDelta:
                 self._authorize("validate_delta", scope, self._root)
                 self._check_root(snapshot)
                 with self._locked():
                     return self._validate(
-                        scope, worktree, sources, staged_tests, baseline_ref, base_commit, base_tree
+                        scope, path, sources, staged_tests, baseline_ref, base_commit, base_tree
                     )
 
-            yield BranchWorkspace(worktree, validate)
+            @contextmanager
+            def export(expected: CandidateDelta) -> Iterator[Path]:
+                self._authorize("export_candidate", scope, self._root)
+                self._check_root(snapshot)
+                staged_tests = tuple(test.path for test in expected.generated_tests)
+                files = _read_worktree(worktree, set(sources) | set(staged_tests))
+                with TemporaryDirectory(prefix="export-", dir=directory) as staging:
+                    source = Path(staging) / "source"
+                    _write_tree(source, files)
+                    if validate(staged_tests, source) != expected:
+                        raise CandidateDenied("candidate_export_identity_mismatch")
+                    self._authorize("export_candidate", scope, self._root)
+                    self._check_root(snapshot)
+                    if _read_worktree(source, set(files)) != files:
+                        raise CandidateDenied("candidate_export_drift")
+                    yield source
+
+            yield BranchWorkspace(worktree, validate, export)
 
     def _validate(
         self,

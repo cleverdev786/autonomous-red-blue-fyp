@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from infrastructure.blue.candidate_executor import candidate_source_mount
 from orchestrator.blue_policy import CandidateDenied, CandidateScope
 from services.blue.candidate_repository import CandidateRepository
 from services.blue.source_snapshot import import_source_snapshot
@@ -348,3 +349,146 @@ def test_accepts_the_file_and_insertion_ceilings(candidate):
             path.chmod(0o644)
         result = workspace.validate(staged_tests=generated)
         assert (result.insertions, result.deletions, len(result.paths)) == (150, 0, 5)
+
+
+def test_candidate_runtime_handoff_exports_exact_draft_and_cleans_up(candidate):
+    _, snapshot, root, repository, scope, admitted = candidate
+    original = next(blob.content for blob in snapshot.files if blob.path == SOURCE)
+    replacement = b"# ordinary reviewed change\n"
+    generated = b"# generated fixture\n"
+    with repository.staged_source_edit(
+        snapshot,
+        scope,
+        path=SOURCE,
+        original_sha256=sha256(original).hexdigest(),
+        replacement=replacement,
+        generated_test=(GENERATED, generated),
+    ) as workspace:
+        draft = workspace.delta
+        with candidate_source_mount(workspace, draft) as mount:
+            exported = Path(mount["source"])
+            assert mount == {
+                "type": "bind",
+                "source": str(exported),
+                "target": "/source",
+                "read_only": True,
+                "bind": {"create_host_path": False},
+            }
+            assert exported != workspace.path
+            assert exported.parent.stat().st_mode & 0o777 == 0o700
+            assert (exported / SOURCE).read_bytes() == replacement
+            assert (exported / GENERATED).read_bytes() == generated
+            assert {
+                p.relative_to(exported).as_posix() for p in exported.rglob("*") if p.is_file()
+            } == {blob.path for blob in snapshot.files} | {GENERATED}
+        assert not exported.parent.exists()
+        assert workspace.path.exists()
+    assert not workspace.path.parent.exists()
+    assert ("export_candidate", scope, root) in admitted
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason"),
+    [
+        ("source", "candidate_export_identity_mismatch"),
+        ("test", "candidate_export_identity_mismatch"),
+        ("extra", "untracked_candidate_entry"),
+        ("link", "unsafe_candidate_entry"),
+        ("attempt", "candidate_export_scope_mismatch"),
+        ("baseline", "candidate_export_scope_mismatch"),
+        ("tree", "candidate_export_identity_mismatch"),
+        ("updated_draft", "candidate_export_identity_mismatch"),
+        ("patch", "candidate_export_identity_mismatch"),
+        ("digest", "candidate_export_identity_mismatch"),
+    ],
+)
+def test_candidate_runtime_handoff_rejects_changed_draft(candidate, mutation, reason):
+    _, snapshot, _, repository, scope, _ = candidate
+    original = next(blob.content for blob in snapshot.files if blob.path == SOURCE)
+    with repository.staged_source_edit(
+        snapshot,
+        scope,
+        path=SOURCE,
+        original_sha256=sha256(original).hexdigest(),
+        replacement=b"# ordinary reviewed change\n",
+        generated_test=(GENERATED, b"# generated fixture\n"),
+    ) as workspace:
+        expected = workspace.delta
+        if mutation == "source":
+            (workspace.path / SOURCE).write_bytes(b"# different change\n")
+        elif mutation == "test":
+            (workspace.path / GENERATED).write_bytes(b"# different fixture\n")
+        elif mutation == "extra":
+            (workspace.path / "unexpected").touch()
+        elif mutation == "link":
+            test = workspace.path / GENERATED
+            test.unlink()
+            test.symlink_to(workspace.path / SOURCE)
+        elif mutation == "attempt":
+            other = scope.model_copy(update={"attempt_id": uuid4()})
+            expected = replace(expected, branch_ref=other.branch_ref)
+        elif mutation == "baseline":
+            expected = replace(expected, baseline=replace(expected.baseline, tree="0" * 40))
+        elif mutation == "tree":
+            expected = replace(expected, tree=expected.base_tree)
+        elif mutation == "updated_draft":
+            (workspace.path / SOURCE).write_bytes(b"# different change\n")
+            with repository.workspace(snapshot, scope) as other_workspace:
+                (other_workspace.path / SOURCE).write_bytes(b"# different change\n")
+                test = other_workspace.path / GENERATED
+                test.parent.mkdir()
+                test.write_bytes(b"# generated fixture\n")
+                test.chmod(0o644)
+                expected = other_workspace.validate(staged_tests=(GENERATED,))
+        elif mutation == "patch":
+            expected = replace(expected, patch=b"")
+        else:
+            [test_digest] = expected.generated_tests
+            expected = replace(expected, generated_tests=(replace(test_digest, sha256="0" * 64),))
+        with (
+            pytest.raises(CandidateDenied, match=reason),
+            candidate_source_mount(workspace, expected),
+        ):
+            pytest.fail("changed draft was exported")
+        assert list(workspace.path.parent.iterdir()) == [workspace.path]
+
+
+@pytest.mark.parametrize("failure", ["denied", "revoked", "staging_drift", "consumer_error"])
+def test_candidate_runtime_handoff_cleans_up_on_failure(candidate, failure):
+    _, snapshot, root, _, scope, _ = candidate
+    original = next(blob.content for blob in snapshot.files if blob.path == SOURCE)
+    calls = []
+
+    def authorize(operation, grant, location):
+        if operation != "export_candidate":
+            return
+        assert grant == scope and location == root
+        staging = tuple(root.glob("blue-branch-*/export-*/source"))
+        calls.append(staging)
+        if failure == "denied" or (failure == "revoked" and staging):
+            raise CandidateDenied("fixture_export_denied")
+        if failure == "staging_drift" and staging:
+            (staging[0] / SOURCE).write_bytes(b"# late substitution\n")
+
+    repository = CandidateRepository(root, authorize=authorize)
+    with repository.staged_source_edit(
+        snapshot,
+        scope,
+        path=SOURCE,
+        original_sha256=sha256(original).hexdigest(),
+        replacement=b"# ordinary reviewed change\n",
+    ) as workspace:
+        draft = workspace.delta
+        reason = {
+            "denied": "fixture_export_denied",
+            "revoked": "fixture_export_denied",
+            "staging_drift": "candidate_export_drift",
+            "consumer_error": "fixture_consumer_error",
+        }[failure]
+        with pytest.raises(RuntimeError, match=reason), candidate_source_mount(workspace, draft):
+            assert failure == "consumer_error"
+            raise RuntimeError(reason)
+        assert calls[0] == ()
+        assert len(calls) == (1 if failure == "denied" else 2)
+        assert list(workspace.path.parent.iterdir()) == [workspace.path]
+    assert not workspace.path.parent.exists()

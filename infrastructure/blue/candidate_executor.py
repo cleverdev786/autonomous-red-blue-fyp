@@ -10,6 +10,7 @@ from uuid import UUID
 
 from infrastructure.blue.runtime_observer import observe_baseline
 from services.blue.baseline_records import BaselineRecord, ProtectedBaselines
+from services.blue.candidate_repository import CandidateDelta, StagedCandidate
 from services.blue.source_snapshot import (
     AuthorizeSource,
     SnapshotBlocked,
@@ -73,13 +74,24 @@ class CandidateWorkspace:
         """B04 source mount in Compose long syntax, with host-path creation disabled."""
         self._authorize("mount_workspace", self._snapshot.identity)
         self._snapshot.verify_copy(self.source)
-        return {
-            "type": "bind",
-            "source": str(self.source),
-            "target": "/source",
-            "read_only": True,
-            "bind": {"create_host_path": False},
-        }
+        return _source_mount(self.source)
+
+
+def _source_mount(source: Path) -> dict:
+    return {
+        "type": "bind",
+        "source": str(source),
+        "target": "/source",
+        "read_only": True,
+        "bind": {"create_host_path": False},
+    }
+
+
+@contextmanager
+def candidate_source_mount(candidate: StagedCandidate, expected: CandidateDelta) -> Iterator[dict]:
+    """Provide an offline mount descriptor for the lifetime of the checked export."""
+    with candidate.export(expected) as source:
+        yield _source_mount(source)
 
 
 @contextmanager

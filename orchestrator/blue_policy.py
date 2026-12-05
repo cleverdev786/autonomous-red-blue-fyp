@@ -77,5 +77,9 @@ class CandidateScope(BaseModel):
 
 
 CandidateOperation = Literal[
-    "allocate_branch", "stage_source_edit", "stage_generated_test", "validate_delta"
+    "allocate_branch",
+    "stage_source_edit",
+    "stage_generated_test",
+    "validate_delta",
+    "export_candidate",
 ]
