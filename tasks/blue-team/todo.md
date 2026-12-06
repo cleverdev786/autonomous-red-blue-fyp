@@ -1271,6 +1271,8 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Broader verification.** The [isolated wrapper](qualification/run_isolated.py) ran with the B07 LibCST tooling in a separate network namespace with `/run` masked. The final regression passed 792 tests with five live opt-in skips and the same 12 deselections listed under B54, covering eight replay or candidate-behavior cases and four Compose invocations. `git diff --check` passed.
 
+The owner accepted the B61 fixture slice on 2026-12-05.
+
 **Remaining acceptance.** B61 stays open pending B42 and B45, separately approved real restart and Git crash-window reconciliation, and operational evidence for approval waiting, resource limits, owned cleanup, combined conflicts and the remaining frozen fault cases. Lease rollback resistance here starts when expiry is observed while the scope is valid. Clock rollback across authorization expiry remains open. B18, G8 and B19 remain open. B62 stays deferred.
 
 > Checkpoint after B61: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
