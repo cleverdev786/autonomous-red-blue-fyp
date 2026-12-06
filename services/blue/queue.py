@@ -1,7 +1,9 @@
 """Admit and reserve inert fixture records in the owned Blue database."""
 
 import sqlite3
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID, uuid4
 
 from schemas.blue_team_state import BlueFixtureJob, BlueFixtureJobRequest
@@ -42,8 +44,16 @@ class BlueFixtureQueue:
             """)
 
     @staticmethod
+    def _mark_lease_expired(db: sqlite3.Connection, job: BlueFixtureJob) -> None:
+        db.execute(
+            """UPDATE fixture_jobs SET state = 'expired'
+               WHERE operation_id = ? AND lease_id = ? AND state = 'leased'""",
+            (str(job.operation_id), str(job.lease_id)),
+        )
+
+    @classmethod
     def _expire_if_elapsed(
-        db: sqlite3.Connection, row: sqlite3.Row, now: datetime
+        cls, db: sqlite3.Connection, row: sqlite3.Row, now: datetime
     ) -> BlueFixtureJob:
         job = BlueFixtureJob.model_validate(dict(row))
         if (
@@ -52,10 +62,7 @@ class BlueFixtureQueue:
             and job.lease_expires_at <= now
         ):
             # Persist the terminal state before reporting it so a clock rollback cannot revive it.
-            db.execute(
-                "UPDATE fixture_jobs SET state = 'expired' WHERE operation_id = ? AND state = 'leased'",
-                (row["operation_id"],),
-            )
+            cls._mark_lease_expired(db, job)
             return job.model_copy(update={"state": "expired"})
         return job
 
@@ -109,7 +116,7 @@ class BlueFixtureQueue:
             return self._load(db, session_id, operation_id, now)
 
     def claim_next(self, operator: str, session_id: UUID) -> BlueFixtureJob | None:
-        observed_expiries: set[UUID] = set()
+        observed_expiries: list[Callable[[sqlite3.Connection], None]] = []
         with self._sessions._authorized_transaction(
             operator, session_id, observed_expiries=observed_expiries
         ) as (db, session, now):
@@ -123,11 +130,17 @@ class BlueFixtureQueue:
                 ).fetchone()
                 status = self._sessions._status(db, owner, now).status
                 if status == "active":
-                    if self._expire_if_elapsed(db, active, now).state == "leased":
+                    lease = self._expire_if_elapsed(db, active, now)
+                    if lease.state == "leased":
                         return None
+                    observed_expiries.append(partial(self._mark_lease_expired, job=lease))
                 else:
                     if status == "expired":
-                        observed_expiries.add(UUID(active["session_id"]))
+                        observed_expiries.append(
+                            partial(
+                                self._sessions._mark_expired, session_id=UUID(active["session_id"])
+                            )
+                        )
                     # Retire only the reservation. The old grant never regains queue access.
                     db.execute(
                         "UPDATE fixture_jobs SET state = ? WHERE operation_id = ?",

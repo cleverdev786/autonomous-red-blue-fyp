@@ -1514,6 +1514,12 @@ s06_files=(services/blue/sessions.py services/blue/queue.py services/blue/monito
 git diff --check
 ```
 
+##### Post-review lease-expiry correction
+
+- **Verified on 2026-12-06.** Owner-authorized working-tree changes on `ff72b79` close the checkpoint P2 finding. A denied competing claim rolls back its reservation and preserves the exact lease expiry it observed under the same write lock. The expiry update matches the original operation and lease IDs and applies only while that lease is still marked leased.
+- **Regression evidence.** The [inert two-owner case](../../tests/test_blue_fixture_queue.py) failed before the correction at the reopened lease check. It now verifies that the holder's grant remains active while its lease stays expired across rollback and reopening. Completion and redelivery are denied, and the competing job stays queued without lease metadata. The previous [B61 owner-observation](#b61--recovery-and-reliability-fault-suite) and S06 competing-grant cases still pass.
+- **Results.** The S06 focused command above passed **100 tests**. The [S01 offline regression selection](#s01--p1-offline-verification-boundary) with no parent opt-ins passed **844 tests**, with **5 live skips** and the same **16 deselections**. Ruff lint and formatting passed for `services/blue/queue.py`, `services/blue/sessions.py` and `tests/test_blue_fixture_queue.py`. Both Sol High review axes and `git diff --check` found no remaining blocker in the correction. The existing fixture evidence limits and operational gates remain open.
+
 
 ## Phase 8 — Evaluation
 

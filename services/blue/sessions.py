@@ -484,7 +484,7 @@ class BlueFixtureSessions:
         session_id: UUID,
         *,
         expected_revision: int | None = None,
-        observed_expiries: set[UUID] | None = None,
+        observed_expiries: list[Callable[[sqlite3.Connection], None]] | None = None,
     ) -> Iterator[tuple[sqlite3.Connection, BlueFixtureSession, datetime]]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -505,11 +505,11 @@ class BlueFixtureSessions:
             except BaseException as error:
                 expired = isinstance(error, BlueFixtureDenied) and error.code == "scope_expired"
                 if expired or observed_expiries:
-                    # Roll back work independently of terminal authorization decisions.
+                    # Roll back the requested effect while retaining observed expiry decisions.
                     db.execute("ROLLBACK TO authorized_effect")
                     if expired:
                         self._mark_expired(db, session_id)
-                    for expired_id in observed_expiries or ():
-                        self._mark_expired(db, expired_id)
+                    for retain_expiry in observed_expiries or ():
+                        retain_expiry(db)
                     db.commit()
                 raise

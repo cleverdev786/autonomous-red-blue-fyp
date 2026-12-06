@@ -388,6 +388,42 @@ def test_expiry_of_slot_owner_survives_failed_claim_by_another_owner(fixture_que
         ]
 
 
+def test_elapsed_lease_survives_failed_claim_by_another_owner(fixture_queue):
+    sessions, queue, authorize, now = fixture_queue
+    alice = authorize("alice")
+    bob_expiry = now[0] + timedelta(minutes=1)
+    grant, _ = sessions.create("bob", confirmed_scope(bob_expiry))
+    bob = ("bob", grant.session_id)
+    queue.admit(*alice, job("active"))
+    waiting = queue.admit(*bob, job("waiting"))
+    active = queue.claim_next(*alice)
+    assert active.lease_expires_at < bob_expiry < sessions.read(*alice).session.scope.expires_at
+
+    samples = iter((active.lease_expires_at, bob_expiry))
+    with (
+        BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: next(samples)) as reopened,
+        pytest.raises(BlueFixtureDenied, match="scope_expired"),
+    ):
+        BlueFixtureQueue(reopened).claim_next(*bob)
+
+    # The original wall clock is still before the elapsed lease deadline.
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        queue = BlueFixtureQueue(reopened)
+        assert reopened.read(*alice).status == "active"
+        assert reopened.read(*bob).status == "expired"
+        assert queue.get(*alice, active.operation_id) == active.model_copy(
+            update={"state": "expired"}
+        )
+        with pytest.raises(BlueFixtureDenied, match="fixture_lease_inactive"):
+            queue.complete(*alice, active.operation_id, active.lease_id)
+        assert queue.claim_next(*alice) is None
+        with closing(sqlite3.connect(reopened.database_path)) as db:
+            assert db.execute(
+                "SELECT state, lease_id, lease_expires_at FROM fixture_jobs WHERE operation_id = ?",
+                (str(waiting.operation_id),),
+            ).fetchone() == ("queued", None, None)
+
+
 def test_job_requests_have_no_executable_fields(fixture_queue):
     _, queue, authorize, _ = fixture_queue
     owner = authorize("alice")
