@@ -1,4 +1,4 @@
-"""Run local qualification commands with disposable fixture, home and cache paths."""
+"""Run trusted qualification commands with disposable paths and no inherited live opt-ins."""
 
 import os
 import subprocess
@@ -28,10 +28,11 @@ def main():
         for path in paths.values():
             path.mkdir()
         env = os.environ.copy()
+        # Live gates must be explicitly set by the child command after separate authorization.
         for key in (
-            "RUN_DOCKER_LAB_TESTS",
-            "RUN_DOCKER_ISOLATION_TESTS",
-            "RUN_LIVE_RECEIPT_TESTS",
+            "MARS_RUN_T34_E2E",
+            "MARS_RUN_T35_OPERATIONAL",
+            "MARS_RUN_LIVE_RED_RECEIPT",
             "MARS_RUN_BLUE_B14_ISOLATION",
             "MARS_RUN_BLUE_B18_ISOLATION",
             "PYTEST_ADDOPTS",
@@ -39,6 +40,8 @@ def main():
             env.pop(key, None)
         env.update({key: str(path) for key, path in paths.items()})
         env.update(
+            TMP=env["TMPDIR"],
+            TEMP=env["TMPDIR"],
             VULNERABLE_STORE_DATABASE_URL=f"sqlite:///{root / 'store.db'}",
             PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
             PYTHONDONTWRITEBYTECODE="1",

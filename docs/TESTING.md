@@ -2,7 +2,7 @@
 
 ## Offline suite
 
-Use the commands in [README](../README.md). Include both `tests` and `dummy_apps/vulnerable_store/tests`: the latter verify normal lab functionality and intentional vulnerability behavior.
+Run Python tests through the qualification wrapper inside the caller-provided isolation described in the [Blue verification protocol](../tasks/blue-team/plan.md#existing-verification-commands-recheck-in-actual-checkout). The wrapper clears inherited Red and Blue live-test opt-ins and redirects mutable fixture paths before collection. Select cases within the authorized scope from `tests` and `dummy_apps/vulnerable_store/tests`.
 
 The retained suite covers contracts/policy, auth/API, durable state/evidence, queue/lifecycle, registered execution/ZAP/isolation, and lab baseline behavior. Shared helpers live in `tests/*_support.py`; test modules do not import other test modules. All stores/files are temporary. Synthetic responses are labeled as such and do not establish a live scan result.
 

@@ -1345,9 +1345,43 @@ For each authorized item, add the smallest focused failing regression first, cov
 
 #### S01 — P1 Offline verification boundary
 
-- [ ] **Open.** First proposed item. The [qualification wrapper](qualification/run_isolated.py) clears obsolete Red flag names and can inherit the [current Red live opt-ins](../../docs/TESTING.md#explicit-live-docker-acceptance). Its path redirection relies on the caller for process isolation. The B63 record documents the additional isolation actually used.
+- **Audit finding.** The wrapper cleared obsolete Red flag names and could inherit the [current Red live opt-ins](../../docs/TESTING.md#explicit-live-docker-acceptance). The B63 record documents the additional process isolation used for verification.
 - **Acceptance.** Offline verification fails closed against inherited live opt-ins. Child processes use disposable database, seed, scenario, home and temporary paths. Existing separately authorized live verification retains its explicit boundary. Apply before relying on the offline entry point for stabilization evidence.
 - **Verification.** Use an inert child to inspect the inherited environment with every current Red and Blue live opt-in set in the parent. Check that the child sees none of them, the parent's settings are preserved, and fixture paths stay disposable. Review against the actual test opt-in definitions without starting Docker or any security test.
+
+- [x] **Verified on 2026-12-06.** Owner-authorized S01 working-tree changes on `da70ca33fdf00cc90102ed21c43d99a6a1cf4d71`. The [wrapper](qualification/run_isolated.py) removes all five inherited live opt-ins before starting a child. The child receives disposable Store database, seed, scenario, home, XDG and temporary paths, including `TMPDIR`, `TMP` and `TEMP`. The [offline protocol](plan.md#existing-verification-commands-recheck-in-actual-checkout) routes pytest through the wrapper and records the caller's responsibility for OS isolation. Separately authorized live commands keep their explicit child opt-in boundary.
+- **Focused evidence.** The [inert child regression](../../tests/test_qualification_wrapper.py) failed before the fix on all three inherited Red opt-ins. It passed after the fix with all five Red and Blue opt-ins set in the parent. It checked absence in the child, parent environment preservation, disposable paths and cleanup. An inert child given an explicit opt-in using `env` saw the flag and its exit status of 17 propagated through the wrapper.
+- **Regression evidence.** The provisioned B07 LibCST tooling, a private network and PID namespace, masked `/run`, a read-only host mount and disposable `/tmp` were used. The regression passed **811 tests**. All **five** live cases skipped despite inherited opt-ins. The **16 deselections** were the 12 cases in the [B54 selection](#b54--results-and-meaningful-measurements-ui) plus four Store vulnerability behavior probes named below. Ruff lint and format checks for both changed Python files and `git diff --check` passed. No Docker commands, registered security tests or live verification ran.
+- **Sol High review.** The Standards review found that ambient Python optimization could disable assertions in the inert probe. The final focused run passed with the child ignoring Python startup environment options. The Spec and security review found an unwrapped pytest example in the Blue plan, then confirmed the wrapped example and caller isolation instructions. Both findings were resolved.
+
+```bash
+# Focused red and green runs
+bwrap --unshare-user --unshare-net --ro-bind / / --bind /tmp /tmp \
+  --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_qualification_wrapper.py
+
+# Inert explicit opt-in and exit-status check
+bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  env MARS_RUN_BLUE_B14_ISOLATION=1 .venv/bin/python -B -c \
+  'import os; assert os.environ["MARS_RUN_BLUE_B14_ISOLATION"] == "1"; raise SystemExit(17)'
+
+# Offline regression, with all five live opt-ins set outside the wrapper
+s01_tools=/home/zain/.local/share/mars/blue/provision/16c0ef83a27ff63a4179b401f6d2cae314cef8dced3b7554061b5481e1f1fba8/tools/venv/lib/python3.12/site-packages
+env MARS_RUN_T34_E2E=1 MARS_RUN_T35_OPERATIONAL=1 MARS_RUN_LIVE_RED_RECEIPT=1 \
+  MARS_RUN_BLUE_B14_ISOLATION=1 MARS_RUN_BLUE_B18_ISOLATION=1 \
+  bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  env PYTHONPATH="$s01_tools" .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  tests dummy_apps/vulnerable_store/tests -k 'not (registered_tests_produce_deterministic_evidence or executor_request_ids_correlate_with_application_logs or admitted_operation_returns_actual_scoped_receipt or offline_sqlalchemy_regression_is_bound_to_the_draft or sqlite_binding_preserves_cursor_and_matches_legitimate_values or sqlalchemy_binding_preserves_mapping_and_split_query_comments or default_compose_unchanged_and_no_zap_without_profile or zap_only_shares_private_target_network_and_no_host_egress or compose_overlay_preserves_base_lab_security_properties or no_docker_socket_or_host_bind_mounts_even_in_overlay or sql_injection_scenario_is_reproducibly_vulnerable or xss_scenario_reproducibly_reflects_unescaped_marker or path_traversal_scenario_reaches_synthetic_private_file or path_traversal_sandbox_blocks_escape_to_host)'
+
+.venv/bin/ruff check --no-cache tasks/blue-team/qualification/run_isolated.py tests/test_qualification_wrapper.py
+.venv/bin/ruff format --check --no-cache tasks/blue-team/qualification/run_isolated.py tests/test_qualification_wrapper.py
+git diff --check
+```
 
 #### S02 — P1 Fresh-profile startup
 

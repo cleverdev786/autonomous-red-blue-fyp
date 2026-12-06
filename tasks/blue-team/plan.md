@@ -46,10 +46,11 @@ Read root instructions, actual branch, applicable specs/task and callers. Record
 
 ## Existing verification commands (recheck in actual checkout)
 
-Before running an offline selection, verify disposable fixture paths and an isolated environment free of live opt-ins. [S01](todo.md#s01--p1-offline-verification-boundary) records the wrapper gap, and the [B04 incident](qualification/b04-incident.md) records the import-time reset risk.
+Run offline Python selections through the qualification wrapper. It clears inherited live opt-ins and redirects mutable fixture paths before collection. Run it inside caller-provided process isolation with a private network and host service sockets masked. Select only cases permitted for the current task. [S01](todo.md#s01--p1-offline-verification-boundary) records the wrapper checks, and the [B04 incident](qualification/b04-incident.md) records the import-time reset risk.
 
 ```
-PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests dummy_apps/vulnerable_store/tests
+.venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_qualification_wrapper.py
 .venv/bin/ruff check agents backend dashboard/api orchestrator schemas services infrastructure verification tests scripts
 npm --prefix dashboard/frontend test
 npm --prefix dashboard/frontend run build
