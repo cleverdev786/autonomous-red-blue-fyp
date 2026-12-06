@@ -123,12 +123,24 @@ def test_queue_and_running_lease_survive_restart_without_redelivery(tmp_path):
     )
     claimed = queue.claim_next(worker_id="worker-before", claimed_at=NOW)
     assert claimed is not None and claimed.sequence == queued.sequence
+    assert claimed.status == "running" and claimed.work == work
 
     restored = RedAssessmentQueue(RedAssessmentStore(queue.store.path))
-    jobs = restored.list_jobs(authorization.scope)
-    assert jobs[0].status == "running"
-    assert jobs[0].work == work
+    assert restored.list_jobs(authorization.scope) == (claimed,)
     assert restored.claim_next(worker_id="worker-after", claimed_at=NOW) is None
+    for worker_id, lease_id in (
+        ("worker-after", claimed.lease_id),
+        (claimed.worker_id, "lease-stale"),
+    ):
+        with pytest.raises(QueueDenied, match="active lease"):
+            restored.finish(
+                job_id=claimed.job_id,
+                worker_id=worker_id,
+                lease_id=lease_id,
+                status="completed",
+                finished_at=NOW + timedelta(seconds=1),
+            )
+    assert restored.list_jobs(authorization.scope) == (claimed,)
 
 
 def test_zap_resource_request_cannot_exceed_frozen_authorization(tmp_path):

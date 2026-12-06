@@ -1385,15 +1385,53 @@ git diff --check
 
 #### S02 — P1 Fresh-profile startup
 
-- [ ] **Open.** Depends on S01. The [launcher](../../launch-mars.sh) prepares its PID and log directory. The [app factory](../../dashboard/api/console.py) opens the default Red SQLite path under a different parent, and the [store](../../services/red_assessment_store.py) assumes that parent exists.
+- **Audit finding.** The [launcher](../../launch-mars.sh) prepares its PID and log directory. The [app factory](../../dashboard/api/console.py) opens the default Red SQLite path under a different parent, which the [store](../../services/red_assessment_store.py) expected to exist.
 - **Acceptance.** A clean operator profile gets a private application state directory before SQLite opens. The existing database location and existing state remain usable. Startup fails clearly if the state location is unusable.
 - **Verification.** Exercise the normal app startup path with a disposable fresh home and an inert worker. Verify directory permissions, the minimal health response, second startup against the same state and a failure case with an unusable parent. Run the launcher, app entry point and Red store regressions.
+
+- [x] **Verified on 2026-12-06.** Owner-authorized S02 working-tree changes on `40e1051`. The console provisions the default state directory with mode `0700` before SQLite opens `~/.local/state/mars/red_assessments.sqlite3`. It reuses existing directories without changing their permissions. Explicit database paths retain caller-managed parents. Startup reports the database path and underlying error if state initialization fails.
+- **Focused evidence.** Three [entry point tests](../../tests/test_mars_backend_entrypoint.py) failed before the fix. The final run passed **125** tests covering startup, launcher preflight, application and auth, Red storage and read APIs, and Blue fixture separation. With a disposable home and only worker start and stop replaced, real storage initialized, health returned exactly `{"status":"ok"}`, a second startup retained data, an explicit path worked, and a blocked parent or database path stopped startup. The launcher ran through static and inert preflight checks. No live launcher, Docker or registered security tests ran.
+- **Broader evidence.** The [S01 offline regression command](#s01--p1-offline-verification-boundary), starting at `bwrap` without the five parent opt-ins, passed **815** tests with **5** live skips and the same **16** deselections. It used the initial store-only inert runtime in the new entry point tests. The final focused run above verified the stronger worker-only substitution against the same production fix.
+- **Sol High review.** Standards identified that the original test bypassed normal evidence initialization. The final test uses the real constructor with an inert worker thread. Spec review found no remaining issues. Ruff lint passed for both changed Python files, Ruff formatting passed for the test file, and `git diff --check` passed. Whole-file Ruff formatting of the console already differed at the base revision.
+
+```bash
+bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  tests/test_mars_backend_entrypoint.py tests/test_mars_launcher_preflight.py \
+  tests/test_application.py tests/test_react_route_shell.py tests/test_local_auth.py \
+  tests/test_red_store.py tests/test_red_evidence_store.py tests/test_red_read_api.py \
+  tests/test_red_api_security.py tests/test_blue_fixture_sessions.py
+.venv/bin/ruff check --no-cache dashboard/api/console.py tests/test_mars_backend_entrypoint.py
+.venv/bin/ruff format --check --no-cache tests/test_mars_backend_entrypoint.py
+git diff --check
+```
 
 #### S03 — P1 Red restart and durable evidence
 
 - [ ] **Open.** Depends on S02. The [normal worker](../../services/red_runtime.py) retains verification input in memory while receipts persist. [Abandoned-lease recovery](../../services/red_assessment_recovery.py) has no normal-startup caller. This is R02 and affects the retained Red restart contract and B42/B61/B63 compatibility evidence.
 - **Acceptance.** At startup, recovery distinguishes abandoned work from active ownership. Existing protected evidence remains attributable and intact. Sufficient evidence supports the correct resumed or reconciled state. Missing or ambiguous evidence stays inconclusive, with zero duplicate effects. Preserve existing Red contracts.
 - **Verification.** Exercise the normal startup boundary with an inert runner and durable disposable records. Cover reopen after receipt persistence, interruption before a trustworthy receipt, missing or mismatched evidence, an active lease and repeated restart. Assert evidence integrity and dispatch counts. Record actual restart acceptance separately where the release checklist requires authorized live evidence.
+
+- **Defensive verification on 2026-12-06.** Owner-limited fixture verification on `40e1051` with the S02 working-tree changes present. Scope was SQLite state, evidence files and inert worker calls. No production recovery, startup wiring or dispatch code changed.
+- **Evidence integrity.** The [journal regression](../../tests/test_red_evidence_store.py) reopened read-only and retained receipt attribution, evidence metadata and original bytes. It denied missing and altered evidence files without changing their records. Other journal cases denied cross-scope access and mismatched receipt bindings.
+- **Lease and interruption.** The [queue regression](../../tests/test_red_queue.py) reopened an active lease with its original owner and token. It denied a second claim, completion by another worker and completion with a stale token. The [interrupted-stage regression](../../tests/test_red_orchestrator_states.py) preserved a running stage across reopen without redispatch. In the [known-interruption fixture](../../tests/test_red_cancel_retry.py), the only worker call was the inert interruption. Direct recovery produced one inconclusive finding tied to its receipt. A second reopen and recovery added no records or worker calls and preserved earlier findings, receipts and evidence bytes.
+- **Remaining blockers.** Ordinary queue completion verifies lease credentials. The separate recovery helper has no independent active-owner or abandonment check. Its completed-receipt branch does not validate the linked artifact before deciding the outcome. The helper is outside normal startup, and the worker's verification input remains process-local. These fixtures do not establish safe startup reconciliation or operational restart acceptance. S03 remains open.
+- **Results.** The following isolated selection passed **34 tests** with no skips or deselections in the selected cases. No live tools ran. Ruff lint for the three changed test files and `git diff --check` passed.
+- **Sol High review.** Standards identified a missing assertion for findings that predated the first recovery. The final fixture preserves those findings and binds the new inconclusive finding to the recovery receipt. Spec review confirmed the remaining blockers and found no issues in the revised fixture scope.
+
+```bash
+bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  tests/test_red_evidence_store.py tests/test_red_store.py tests/test_red_queue.py \
+  tests/test_red_cancel_retry.py::test_restart_recovery_marks_unknown_execution_inconclusive_without_retry \
+  tests/test_red_orchestrator_states.py::test_restart_preserves_interrupted_running_stage_without_redispatch
+.venv/bin/ruff check --no-cache tests/test_red_evidence_store.py tests/test_red_queue.py tests/test_red_cancel_retry.py
+git diff --check
+```
 
 #### S04 — P2 Shared operator authentication
 

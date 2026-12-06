@@ -1,6 +1,7 @@
 """Local MARS application: authentication, health and deterministic Red assessment."""
 from __future__ import annotations
 
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -74,7 +75,13 @@ def create_console_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         assert registry is not None
-        runtime = RedRuntime(root=project_root, state_db=red_db, registry=registry)
+        try:
+            if red_state_db is None:
+                # Only the default directory is owned and provisioned by the console.
+                red_db.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            runtime = RedRuntime(root=project_root, state_db=red_db, registry=registry)
+        except (OSError, sqlite3.Error) as exc:
+            raise RuntimeError(f"Cannot initialize MARS state at {red_db}: {exc}") from exc
         runtime.start()
         try:
             yield

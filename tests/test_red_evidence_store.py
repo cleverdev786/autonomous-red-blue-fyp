@@ -110,13 +110,24 @@ def test_hash_integrity_detects_tampering_and_restart(journal):
         scope, "evidence-1", receipt_id="receipt-1",
         data={"status_code": 200, "status": "completed"},
     )
-    reopened = RedEvidenceStore(RedAssessmentStore(store.path), tmp_path / "artifacts")
+    receipts = evidence.list_receipts(scope)
+    raw = evidence.read_evidence(scope, artifact.evidence_id)
+    reopened = RedEvidenceStore(
+        RedAssessmentStore(store.path, read_only=True), tmp_path / "artifacts",
+    )
+    assert reopened.list_receipts(scope) == receipts
+    assert artifact.receipt_id == receipts[0].receipt_id
     assert reopened.list_evidence(scope) == (artifact,)
-    assert reopened.read_evidence(scope, "evidence-1") == evidence.read_evidence(scope, "evidence-1")
+    assert reopened.read_evidence(scope, artifact.evidence_id) == raw
     path = tmp_path / "artifacts" / artifact.storage_ref
+    path.unlink()
+    with pytest.raises(EvidenceDenied, match="unavailable"):
+        reopened.read_evidence(scope, artifact.evidence_id)
     path.write_bytes(b"tampered")
     with pytest.raises(EvidenceDenied, match="integrity"):
-        reopened.read_evidence(scope, "evidence-1")
+        reopened.read_evidence(scope, artifact.evidence_id)
+    assert reopened.list_receipts(scope) == receipts
+    assert reopened.list_evidence(scope) == (artifact,)
 
 
 def test_cross_scope_read_denied_and_foreign_receipt_rejected(journal):

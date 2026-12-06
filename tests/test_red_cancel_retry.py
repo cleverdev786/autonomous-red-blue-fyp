@@ -184,14 +184,15 @@ def test_targeted_zap_requests_stop_scan_after_cancellation():
 
 def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp_path):
     _, journal, tasks, workers = build_environment(tmp_path, mode="manual")
+    attempts = []
+
+    def interrupt(task):
+        attempts.append(task.operation_id)
+        raise KeyboardInterrupt("process lost")
+
     coordinator = RedStageCoordinator(
         journal=journal,
-        workers={
-            **workers,
-            "execution": lambda _task: (_ for _ in ()).throw(
-                KeyboardInterrupt("process lost")
-            ),
-        },
+        workers={**workers, "execution": interrupt},
         clock=lambda: NOW,
     )
     coordinator.run_manual(tasks[0])
@@ -210,6 +211,10 @@ def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp
         plan_version=tasks[2].plan_version,
         operation_id=recovery_operation.operation_id,
     )
+    scope = recovery_work.scope
+    prior_receipts = journal.list_receipts(scope)
+    prior_findings = journal.list_findings(scope)
+    prior_summary = journal.read_evidence(scope, "evidence-t22")
     queue = RedAssessmentQueue(journal.store)
     queue.enqueue(
         job_id="job-recovery",
@@ -221,10 +226,8 @@ def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp
         enqueued_at=NOW,
     )
     runner = RedQueuedStageRunner(queue=queue, coordinator=coordinator)
-    try:
+    with pytest.raises(KeyboardInterrupt, match="process lost"):
         runner.run_next(worker_id="worker-lost", claimed_at=NOW)
-    except KeyboardInterrupt:
-        pass
 
     restored_store = RedAssessmentStore(journal.store.path)
     restored_journal = RedEvidenceStore(restored_store, journal.evidence_root)
@@ -251,9 +254,26 @@ def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp
         if item.operation_id == recovery_work.operation_id
     ]
     assert len(findings) == 1 and findings[0].status == "inconclusive"
+    assert findings[0].evidence_receipt_ids == (receipts[0].receipt_id,)
     snapshot, authorization = restored_store.load(
         recovery_work.scope.assessment_id
     )
     assert authorization.budget.max_retries == 0
     assert snapshot.assessment.status == "failed"
     assert snapshot.plans[0].plan_version == "plan-t22"
+
+    before = restored_journal.list_receipts(scope), restored_journal.list_findings(scope)
+    assert before[0] == (*prior_receipts, *receipts)
+    assert before[1] == (*prior_findings, *findings)
+    recovery_summary = restored_journal.read_evidence(scope, receipts[0].evidence_id)
+    reopened_store = RedAssessmentStore(restored_store.path)
+    reopened_queue = RedAssessmentQueue(reopened_store)
+    reopened_journal = RedEvidenceStore(reopened_store, restored_journal.evidence_root)
+    assert RedAssessmentRecovery(queue=reopened_queue, journal=reopened_journal).recover(
+        scope, recovered_at=NOW + timedelta(minutes=3),
+    ) == ()
+    assert reopened_queue.list_jobs(scope) == recovered
+    assert (reopened_journal.list_receipts(scope), reopened_journal.list_findings(scope)) == before
+    assert reopened_journal.read_evidence(scope, "evidence-t22") == prior_summary
+    assert reopened_journal.read_evidence(scope, receipts[0].evidence_id) == recovery_summary
+    assert attempts == [recovery_work.operation_id]
