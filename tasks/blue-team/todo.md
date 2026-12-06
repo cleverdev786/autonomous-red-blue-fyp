@@ -502,6 +502,14 @@ Use the [isolated command wrapper](qualification/run_isolated.py) for Python qua
 
 **Offline verification.** The isolated wrapper with provisioned B07 LibCST passed 176 tests, with two Docker opt-ins skipped. Inert records in temporary Red and Blue stores covered immutable reopen and conflicts, missing and unprotected observations, digest and runtime mismatches, expiry and authorization revocation. Ruff lint, Ruff formatting and `git diff --check` passed. No operational receipts were created.
 
+**Offline observation producer (2026-12-06, owner-authorized on `a267ba9`).** The [producer](../../services/blue/confirmation.py) accepts inert inputs at the trusted collector boundary. It checks a distinct recording grant, the exact protected baseline before and after, the observation window, and the finding, receipt and artifact through the existing read-only Red journal. It rechecks authorization and freshness before the [protected store](../../services/blue/baseline_records.py) atomically writes the canonical owner-private record. Exact repeats are idempotent. A conflict preserves the existing observation and any binding that already pins it. Binding remains a separate authorized action.
+
+**Focused evidence.** The [producer regression](../../tests/test_blue_confirmation.py) first failed because the entry point was absent. The focused file then passed 35 tests with no skips or deselections under the [S01 isolation boundary](#s01--p1-offline-verification-boundary). The cases cover reopen through the real binder, exact repeats, conflicts, scope and identity drift, stale evidence, missing and changed artifacts, receipt digest mismatch, initial denial before Red reads, and revocation or expiry before persistence. Sol High Standards and Spec review verified the internal writer boundary and the strengthened denial assertion after review fixes.
+
+**Regression evidence.** The focused command used the [S01 wrapper and namespace options](#s01--p1-offline-verification-boundary) with `tests/test_blue_confirmation.py`. The S01 broader offline selection ran with the provisioned B07 LibCST environment and without parent opt-ins. It passed 864 tests, with five opt-in live skips and the same 16 deselections. Ruff lint and format checks passed for `services/blue/baseline_records.py`, `services/blue/confirmation.py` and `tests/test_blue_confirmation.py`. `git diff --check` passed.
+
+**Remaining acceptance.** The offline producer grants zero candidate gate credit. Operational collection on the exact authorized baseline, a genuine protected confirmation, independent G8 evidence, and B19 acceptance remain pending. The B18 infrastructure freeze and G1–G12 requirements apply.
+
 ### B16 — Candidate scope validator and branch workspace
 - [x] **Complete**
 

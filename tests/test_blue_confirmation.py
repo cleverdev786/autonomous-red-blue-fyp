@@ -167,8 +167,14 @@ def evidence(tmp_path, registry):
     root.mkdir(mode=0o700)
     baselines = ProtectedBaselines(root)
     baselines.put(baseline)
-    write_observation(root, baseline, observation)
     return baselines, journal, registry, baseline, finding, observation, root
+
+
+@pytest.fixture
+def stored_evidence(evidence):
+    _, _, _, baseline, _, observation, root = evidence
+    write_observation(root, baseline, observation)
+    return evidence
 
 
 def service(evidence, *, clock=None, authorize=None):
@@ -183,9 +189,49 @@ def service(evidence, *, clock=None, authorize=None):
     )
 
 
-def test_confirmation_binds_then_resolves_one_immutable_analysis_projection(evidence):
-    _, _, _, baseline, finding, observation, root = evidence
-    binding = service(evidence)
+def test_observation_producer_persists_one_immutable_record_for_the_binder(evidence):
+    baselines, journal, _, baseline, finding, observed, root = evidence
+    origin = finding.scope
+    confirmation_id = baseline.confirmation_id
+    producer = service(evidence)
+    original_red_bytes = journal.read_evidence(origin, finding.evidence_id)
+    assert baselines.get_observation(baseline) is None
+
+    producer.record_observation(confirmation_id, origin, finding.finding_id, observed)
+    producer.record_observation(confirmation_id, origin, finding.finding_id, observed)
+    reopened_store = ProtectedBaselines(root)
+    binder = service((reopened_store, *evidence[1:]))
+    assert reopened_store.get_observation(baseline) == observed
+    assert reopened_store.get_confirmation(baseline) is None
+
+    changed = replace(observed, expires_at=observed.expires_at + timedelta(seconds=1))
+    with pytest.raises(SnapshotBlocked, match="confirmation_observation_conflict"):
+        producer.record_observation(confirmation_id, origin, finding.finding_id, changed)
+    assert reopened_store.get_observation(baseline) == observed
+    assert binder.bind(confirmation_id, origin, finding.finding_id).receipt_id == "inert-receipt"
+    assert journal.read_evidence(origin, finding.evidence_id) == original_red_bytes
+    assert all(path.stat().st_mode & 0o777 == 0o400 for path in root.iterdir())
+
+
+def test_producer_cannot_replace_an_observation_pinned_by_a_binding(stored_evidence):
+    baselines, _, _, baseline, finding, observed, root = stored_evidence
+    confirmation = service(stored_evidence)
+    confirmation.bind(baseline.confirmation_id, finding.scope, finding.finding_id)
+    original_binding = baselines.get_confirmation(baseline)
+    write_observation(root, baseline, None)
+    changed = replace(observed, expires_at=observed.expires_at + timedelta(seconds=1))
+
+    with pytest.raises(SnapshotBlocked, match="confirmation_observation_conflict"):
+        confirmation.record_observation(
+            baseline.confirmation_id, finding.scope, finding.finding_id, changed
+        )
+    assert baselines.get_observation(baseline) is None
+    assert baselines.get_confirmation(baseline) == original_binding
+
+
+def test_confirmation_binds_then_resolves_one_immutable_analysis_projection(stored_evidence):
+    _, _, _, baseline, finding, observation, root = stored_evidence
+    binding = service(stored_evidence)
     assert (
         binding.read_confirmed(baseline.confirmation_id, baseline.scope_id, finding.finding_id)
         is None
@@ -195,7 +241,7 @@ def test_confirmation_binds_then_resolves_one_immutable_analysis_projection(evid
     assert projection.receipt_id == "inert-receipt"
     assert projection.route.input_name == "username"
     assert binding.bind(baseline.confirmation_id, finding.scope, finding.finding_id) == projection
-    reopened = service((ProtectedBaselines(root), *evidence[1:]))
+    reopened = service((ProtectedBaselines(root), *stored_evidence[1:]))
     assert (
         reopened.read_confirmed(baseline.confirmation_id, baseline.scope_id, finding.finding_id)
         == projection
@@ -210,12 +256,13 @@ def test_confirmation_binds_then_resolves_one_immutable_analysis_projection(evid
     assert all(path.stat().st_mode & 0o777 == 0o400 for path in root.iterdir())
 
 
+@pytest.mark.parametrize("operation", ["bind", "record_observation"])
 @pytest.mark.parametrize(
     ("fault", "reason"),
     [
         ("missing_baseline", "fresh_baseline_confirmation_required"),
-        ("missing_observation", "confirmation_observation_missing"),
         ("unprotected_observation", "baseline_record_integrity"),
+        ("blue_scope", "confirmation_observation_mismatch"),
         ("drift", "confirmation_observation_mismatch"),
         ("red_scope", "confirmation_observation_mismatch"),
         ("expired", "confirmation_observation_stale"),
@@ -223,19 +270,20 @@ def test_confirmation_binds_then_resolves_one_immutable_analysis_projection(evid
         ("old_receipt", "confirmation_observation_stale"),
         ("receipt_digest", "confirmation_receipt_mismatch"),
         ("artifact_digest", "confirmation_artifact_mismatch"),
+        ("missing_artifact", "confirmation_artifact_mismatch"),
         ("tampered_artifact", "confirmation_artifact_mismatch"),
         ("missing_finding", "confirmation_finding_ineligible"),
     ],
 )
-def test_invalid_provenance_is_rejected_without_a_blue_write(evidence, fault, reason):
+def test_invalid_provenance_is_rejected_without_a_blue_write(evidence, operation, fault, reason):
     _, journal, _, baseline, finding, observed, root = evidence
     origin = finding.scope
     confirmation_id = baseline.confirmation_id
     finding_id = finding.finding_id
     if fault == "missing_baseline":
         confirmation_id = uuid4()
-    elif fault == "missing_observation":
-        observed = None
+    elif fault == "blue_scope":
+        observed = replace(observed, before=replace(baseline, scope_id=uuid4()))
     elif fault == "drift":
         observed = replace(observed, after=replace(baseline, started_at=AT.isoformat()))
     elif fault == "red_scope":
@@ -250,26 +298,74 @@ def test_invalid_provenance_is_rejected_without_a_blue_write(evidence, fault, re
         observed = replace(observed, receipt_sha256="a" * 64)
     elif fault == "artifact_digest":
         observed = replace(observed, artifact_sha256="a" * 64)
+    elif fault == "missing_artifact":
+        [artifact] = journal.list_evidence(origin)
+        (journal.evidence_root / artifact.storage_ref).unlink()
     elif fault == "tampered_artifact":
         [artifact] = journal.list_evidence(origin)
         (journal.evidence_root / artifact.storage_ref).write_bytes(b"changed")
     elif fault == "missing_finding":
         finding_id = "missing-finding"
 
-    path = write_observation(root, baseline, observed)
-    if fault == "unprotected_observation":
-        path.chmod(0o644)
+    if operation == "bind" or fault == "unprotected_observation":
+        path = write_observation(root, baseline, observed)
+        if fault == "unprotected_observation":
+            path.chmod(0o644)
+    protected_before = {path.name: path.read_bytes() for path in root.iterdir()}
+    confirmation = service(evidence)
     with pytest.raises(SnapshotBlocked, match=reason):
-        service(evidence).bind(confirmation_id, origin, finding_id)
-    assert not tuple(root.glob("*.confirmation.json"))
+        if operation == "bind":
+            confirmation.bind(confirmation_id, origin, finding_id)
+        else:
+            confirmation.record_observation(confirmation_id, origin, finding_id, observed)
+    assert {path.name: path.read_bytes() for path in root.iterdir()} == protected_before
 
 
-def test_confirmation_authorizes_before_observation_and_again_before_writing(evidence, monkeypatch):
-    baselines, _, _, baseline, finding, _, root = evidence
+def test_binder_requires_a_protected_observation(evidence):
+    baselines, _, _, baseline, finding, _, _ = evidence
+    with pytest.raises(SnapshotBlocked, match="confirmation_observation_missing"):
+        service(evidence).bind(baseline.confirmation_id, finding.scope, finding.finding_id)
+    assert baselines.get_confirmation(baseline) is None
+
+
+@pytest.mark.parametrize("denial", ["initial", "revoked", "expired"])
+def test_producer_requires_a_current_grant_and_fresh_observation_at_persistence(
+    evidence, denial, monkeypatch
+):
+    baselines, journal, _, baseline, finding, observed, _ = evidence
+    read_red = Mock(wraps=journal.store.load)
+    monkeypatch.setattr(journal.store, "load", read_red)
+    current = AT + timedelta(seconds=2)
+    if denial == "initial":
+        authorize = Mock(side_effect=SnapshotBlocked("revoked"))
+    elif denial == "revoked":
+        authorize = Mock(side_effect=[None, SnapshotBlocked("revoked")])
+    else:
+        authorize = Mock()
+    clock = Mock(side_effect=[current, observed.expires_at])
+    producer = service(evidence, authorize=authorize, clock=clock)
+    reason = "confirmation_observation_stale" if denial == "expired" else "revoked"
+    with pytest.raises(SnapshotBlocked, match=reason):
+        producer.record_observation(
+            baseline.confirmation_id, finding.scope, finding.finding_id, observed
+        )
+    expected = ("record_observation", baseline, finding.scope, finding.finding_id)
+    assert [call.args for call in authorize.call_args_list] == [expected] * (
+        1 if denial == "initial" else 2
+    )
+    assert read_red.call_count == (0 if denial == "initial" else 1)
+    assert baselines.get_observation(baseline) is None
+    assert baselines.get_confirmation(baseline) is None
+
+
+def test_confirmation_authorizes_before_observation_and_again_before_writing(
+    stored_evidence, monkeypatch
+):
+    baselines, _, _, baseline, finding, _, root = stored_evidence
     read_observation = Mock(wraps=baselines.get_observation)
     monkeypatch.setattr(baselines, "get_observation", read_observation)
     authorize = Mock(side_effect=SnapshotBlocked("revoked"))
-    binding = service(evidence, authorize=authorize)
+    binding = service(stored_evidence, authorize=authorize)
     with pytest.raises(SnapshotBlocked, match="revoked"):
         binding.bind(baseline.confirmation_id, finding.scope, finding.finding_id)
     read_observation.assert_not_called()
@@ -280,16 +376,16 @@ def test_confirmation_authorizes_before_observation_and_again_before_writing(evi
     assert not tuple(root.glob("*.confirmation.json"))
 
 
-def test_confirmation_reader_requires_current_scope_freshness_and_authority(evidence):
-    _, _, _, baseline, finding, observed, _ = evidence
-    binding = service(evidence)
+def test_confirmation_reader_requires_current_scope_freshness_and_authority(stored_evidence):
+    _, _, _, baseline, finding, observed, _ = stored_evidence
+    binding = service(stored_evidence)
     binding.bind(baseline.confirmation_id, finding.scope, finding.finding_id)
-    reader = service(evidence, authorize=Mock(side_effect=SnapshotBlocked("revoked")))
+    reader = service(stored_evidence, authorize=Mock(side_effect=SnapshotBlocked("revoked")))
     with pytest.raises(SnapshotBlocked, match="confirmation_scope_mismatch"):
         reader.read_confirmed(baseline.confirmation_id, uuid4(), finding.finding_id)
     with pytest.raises(SnapshotBlocked, match="revoked"):
         reader.read_confirmed(baseline.confirmation_id, baseline.scope_id, finding.finding_id)
     with pytest.raises(SnapshotBlocked, match="confirmation_observation_stale"):
-        service(evidence, clock=lambda: observed.expires_at).read_confirmed(
+        service(stored_evidence, clock=lambda: observed.expires_at).read_confirmed(
             baseline.confirmation_id, baseline.scope_id, finding.finding_id
         )

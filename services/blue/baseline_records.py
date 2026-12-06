@@ -142,7 +142,7 @@ class ProtectedBaselines:
         self._put(path, payload, "baseline_record_conflict")
 
     def get_observation(self, baseline: BaselineRecord) -> ConfirmationObservation | None:
-        """Read a protected collector artifact. This store provides no producer."""
+        """Read the canonical protected collector artifact."""
         path = self._path(baseline.scope_id, baseline.confirmation_id)
         data = self._read(path.with_suffix(".observation.json"))
         if data is None:
@@ -154,6 +154,24 @@ class ProtectedBaselines:
         if _OBSERVATION.dump_json(observed) != data:
             raise SnapshotBlocked("confirmation_observation_integrity")
         return observed
+
+    def _put_observation(self, baseline: BaselineRecord, observed: ConfirmationObservation) -> None:
+        """Persist only after the protected confirmation service validates the observation."""
+        path = self._path(baseline.scope_id, baseline.confirmation_id)
+        if (
+            observed.before != baseline
+            or observed.after != baseline
+            or self.get(baseline.scope_id, baseline.confirmation_id) != baseline
+        ):
+            raise SnapshotBlocked("confirmation_observation_mismatch")
+        binding = self.get_confirmation(baseline)
+        if binding is not None and binding.observation_sha256 != observed.sha256:
+            raise SnapshotBlocked("confirmation_observation_conflict")
+        self._put(
+            path.with_suffix(".observation.json"),
+            _OBSERVATION.dump_json(observed),
+            "confirmation_observation_conflict",
+        )
 
     def get_confirmation(self, baseline: BaselineRecord) -> ConfirmationBinding | None:
         path = self._path(baseline.scope_id, baseline.confirmation_id)

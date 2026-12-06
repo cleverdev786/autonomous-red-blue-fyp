@@ -1,4 +1,4 @@
-"""Bind an existing protected execution observation to one eligible Red finding."""
+"""Record and bind protected confirmation provenance for one eligible Red finding."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -24,7 +24,12 @@ from services.target_registry import TargetRegistry
 _TEST_ID = "sqli-login-bypass-001"
 _INPUT = "username"
 _Authorize = Callable[
-    [Literal["bind_confirmation", "read_confirmation"], BaselineRecord, RedScopeReference, str],
+    [
+        Literal["record_observation", "bind_confirmation", "read_confirmation"],
+        BaselineRecord,
+        RedScopeReference,
+        str,
+    ],
     None,
 ]
 
@@ -51,6 +56,24 @@ class ProtectedConfirmation:
         self._authorize = authorize
         self._clock = clock
 
+    def record_observation(
+        self,
+        confirmation_id: UUID,
+        origin: RedScopeReference,
+        finding_id: str,
+        observed: ConfirmationObservation,
+    ) -> None:
+        """Publish provenance supplied by the trusted collector under a separate grant."""
+        baseline = self._baselines.get(self._scope_id, confirmation_id)
+        if baseline is None:
+            raise SnapshotBlocked("fresh_baseline_confirmation_required")
+        self._authorize("record_observation", baseline, origin, finding_id)
+        self._check_observation(baseline, origin, observed)
+        self._validate_evidence(baseline, origin, finding_id, observed)
+        self._authorize("record_observation", baseline, origin, finding_id)
+        self._check_freshness(baseline, observed)
+        self._baselines._put_observation(baseline, observed)
+
     def bind(
         self, confirmation_id: UUID, origin: RedScopeReference, finding_id: str
     ) -> ConfirmedRouteFinding:
@@ -61,9 +84,7 @@ class ProtectedConfirmation:
         observed = self._baselines.get_observation(baseline)
         if observed is None:
             raise SnapshotBlocked("confirmation_observation_missing")
-        if observed.origin != origin or observed.before != baseline or observed.after != baseline:
-            raise SnapshotBlocked("confirmation_observation_mismatch")
-        self._check_freshness(baseline, observed)
+        self._check_observation(baseline, origin, observed)
 
         binding = self._validate_evidence(baseline, origin, finding_id, observed)
         self._authorize("bind_confirmation", baseline, origin, finding_id)
@@ -89,6 +110,13 @@ class ProtectedConfirmation:
         if observed is None or observed.sha256 != binding.observation_sha256:
             raise SnapshotBlocked("confirmation_observation_mismatch")
         return binding.finding
+
+    def _check_observation(
+        self, baseline: BaselineRecord, origin: RedScopeReference, observed: ConfirmationObservation
+    ) -> None:
+        if observed.origin != origin or observed.before != baseline or observed.after != baseline:
+            raise SnapshotBlocked("confirmation_observation_mismatch")
+        self._check_freshness(baseline, observed)
 
     def _check_freshness(
         self, baseline: BaselineRecord, window: ConfirmationObservation | ConfirmationBinding
