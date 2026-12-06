@@ -1,6 +1,7 @@
 """Own the isolated B10 fixture session store."""
 
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -42,11 +43,29 @@ class BlueFixtureDenied(Exception):
         self.code = code
 
 
+def _boot_clock() -> tuple[str, int] | None:
+    """Use elapsed time including suspend, scoped to one Linux boot and time namespace."""
+    try:
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        namespace = Path("/proc/self/ns/time").readlink()
+        if boot_id:
+            return f"{boot_id}:{namespace}", time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError, ValueError):
+        pass
+    return None
+
+
 class BlueFixtureSessions:
     """Keep authorization durable for the lifetime of an owned fixture directory."""
 
-    def __init__(self, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        boot_clock: Callable[[], tuple[str, int] | None] = _boot_clock,
+    ) -> None:
         self._clock = clock
+        self._boot_clock = boot_clock
         self._directory: TemporaryDirectory[str] | None = None
         self._database: Path | None = None
 
@@ -80,6 +99,13 @@ class BlueFixtureSessions:
                     CREATE TABLE revocations (
                         session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
                         revoked_at TEXT NOT NULL
+                    );
+                    CREATE TABLE fixture_scope_deadlines (
+                        session_id TEXT PRIMARY KEY REFERENCES sessions(session_id),
+                        clock_id TEXT NOT NULL,
+                        issued_ns INTEGER NOT NULL,
+                        deadline_ns INTEGER NOT NULL CHECK (deadline_ns > issued_ns),
+                        expired INTEGER NOT NULL DEFAULT 0 CHECK (expired IN (0, 1))
                     );
                     CREATE TABLE fixture_rejections (
                         session_id TEXT NOT NULL REFERENCES sessions(session_id),
@@ -117,12 +143,16 @@ class BlueFixtureSessions:
     @classmethod
     @contextmanager
     def reopen(
-        cls, database: Path, *, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        cls,
+        database: Path,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        boot_clock: Callable[[], tuple[str, int] | None] = _boot_clock,
     ) -> Iterator[Self]:
         """Borrow an existing, owner-controlled lab database without recreating it."""
         if not database.is_absolute():
             raise ValueError("The lab database path must be absolute.")
-        store = cls(clock=clock)
+        store = cls(clock=clock, boot_clock=boot_clock)
         store._database = database
         try:
             with store._connect():
@@ -148,10 +178,6 @@ class BlueFixtureSessions:
             raise BlueFixtureDenied("confirmation_required")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            remaining = command.scope.expires_at - self._clock()
-            # This ceiling applies only to the disposable fixture authorization.
-            if remaining <= timedelta(0) or remaining > timedelta(hours=1):
-                raise BlueFixtureDenied("invalid_expiry")
             existing = db.execute(
                 """
                 SELECT authorization, revocations.session_id AS revoked
@@ -166,12 +192,35 @@ class BlueFixtureSessions:
                     raise BlueFixtureDenied("request_conflict")
                 if existing["revoked"] is not None:
                     raise BlueFixtureDenied("scope_revoked")
+                if self._status(db, existing, self._clock()).status == "expired":
+                    db.commit()
+                    raise BlueFixtureDenied("scope_expired")
                 return session, False
+
+            tick = self._boot_clock()
+            now = self._clock()
+            if (
+                tick is None
+                or now.utcoffset() is None
+                or not self._has_table(db, "fixture_scope_deadlines")
+            ):
+                raise BlueFixtureDenied("scope_clock_unavailable")
+            remaining = command.scope.expires_at - now
+            # This ceiling applies only to the disposable fixture authorization.
+            if not timedelta(0) < remaining <= timedelta(hours=1):
+                raise BlueFixtureDenied("invalid_expiry")
 
             session = BlueFixtureSession(session_id=uuid4(), operator=operator, scope=command.scope)
             db.execute(
                 "INSERT INTO sessions VALUES (?, ?, ?, ?)",
                 (str(session.session_id), operator, command.request_id, session.model_dump_json()),
+            )
+            clock_id, issued_ns = tick
+            deadline_ns = issued_ns + (remaining // timedelta(microseconds=1)) * 1000
+            db.execute(
+                """INSERT INTO fixture_scope_deadlines
+                   (session_id, clock_id, issued_ns, deadline_ns) VALUES (?, ?, ?, ?)""",
+                (str(session.session_id), clock_id, issued_ns, deadline_ns),
             )
             return session, True
 
@@ -297,8 +346,8 @@ class BlueFixtureSessions:
         self, operator: str, session_id: UUID, patch_sha256: str
     ) -> tuple[bool, BlueFixtureRejection | None, FixtureAttemptHistory | None]:
         with self._connect() as db:
-            db.execute("BEGIN")
-            view = self._status(self._session_row(db, operator, session_id), self._clock())
+            db.execute("BEGIN IMMEDIATE")
+            view = self._status(db, self._session_row(db, operator, session_id), self._clock())
             if not self._has_table(db, "fixture_rejections"):
                 return False, None, None
             rejection = self._rejection(db, session_id, patch_sha256)
@@ -365,20 +414,52 @@ class BlueFixtureSessions:
             raise BlueFixtureDenied("session_not_found")
         return row
 
-    @staticmethod
-    def _status(row: sqlite3.Row, now: datetime) -> BlueFixtureSessionStatus:
+    def _scope_elapsed(
+        self, db: sqlite3.Connection, session: BlueFixtureSession, now: datetime
+    ) -> bool:
+        if now.utcoffset() is None or session.scope.expires_at <= now:
+            return True
+        # Earlier stores lack a trusted elapsed-time anchor. Preserve their history.
+        if not self._has_table(db, "fixture_scope_deadlines"):
+            return True
+        row = db.execute(
+            "SELECT * FROM fixture_scope_deadlines WHERE session_id = ?", (str(session.session_id),)
+        ).fetchone()
+        if row is None or row["expired"]:
+            return True
+        tick = self._boot_clock()
+        return (
+            tick is None
+            or tick[0] != row["clock_id"]
+            or not row["issued_ns"] <= tick[1] < row["deadline_ns"]
+        )
+
+    def _mark_expired(self, db: sqlite3.Connection, session_id: UUID) -> None:
+        if self._has_table(db, "fixture_scope_deadlines"):
+            db.execute(
+                "UPDATE fixture_scope_deadlines SET expired = 1 WHERE session_id = ? AND expired = 0",
+                (str(session_id),),
+            )
+
+    def _status(
+        self, db: sqlite3.Connection, row: sqlite3.Row, now: datetime
+    ) -> BlueFixtureSessionStatus:
         session = BlueFixtureSession.model_validate_json(row["authorization"])
         if row["revoked"] is not None:
             return BlueFixtureSessionStatus(session=session, status="revoked", revision=2)
-        status = "expired" if session.scope.expires_at <= now else "active"
-        return BlueFixtureSessionStatus(session=session, status=status, revision=1)
+        if self._scope_elapsed(db, session, now):
+            self._mark_expired(db, session.session_id)
+            return BlueFixtureSessionStatus(session=session, status="expired", revision=1)
+        return BlueFixtureSessionStatus(session=session, status="active", revision=1)
 
     def read(self, operator: str, session_id: UUID) -> BlueFixtureSessionStatus:
         with self._connect() as db:
-            return self._status(self._session_row(db, operator, session_id), self._clock())
+            db.execute("BEGIN IMMEDIATE")
+            return self._status(db, self._session_row(db, operator, session_id), self._clock())
 
     def list_recent(self, operator: str) -> list[BlueFixtureSessionStatus]:
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
                 """
                 SELECT authorization, revocations.session_id AS revoked
@@ -388,7 +469,13 @@ class BlueFixtureSessions:
                 (operator,),
             )
             now = self._clock()
-            return [self._status(row, now) for row in rows]
+            return [self._status(db, row, now) for row in rows]
+
+    def _effect_time(self, db: sqlite3.Connection, session: BlueFixtureSession) -> datetime:
+        now = self._clock()
+        if self._scope_elapsed(db, session, now):
+            raise BlueFixtureDenied("scope_expired")
+        return now.astimezone(UTC)
 
     @contextmanager
     def _authorized_transaction(
@@ -397,15 +484,32 @@ class BlueFixtureSessions:
         session_id: UUID,
         *,
         expected_revision: int | None = None,
+        observed_expiries: set[UUID] | None = None,
     ) -> Iterator[tuple[sqlite3.Connection, BlueFixtureSession, datetime]]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            now = self._clock().astimezone(UTC)
-            view = self._status(self._session_row(db, operator, session_id), now)
+            now = self._clock()
+            view = self._status(db, self._session_row(db, operator, session_id), now)
+            if view.status == "expired":
+                db.commit()
             if expected_revision is not None and expected_revision != view.revision:
                 raise BlueFixtureDenied("stale_revision")
             if view.status == "revoked":
                 raise BlueFixtureDenied("scope_revoked")
             if view.status == "expired":
                 raise BlueFixtureDenied("scope_expired")
-            yield db, view.session, now
+            db.execute("SAVEPOINT authorized_effect")
+            try:
+                yield db, view.session, now.astimezone(UTC)
+                self._effect_time(db, view.session)
+            except BaseException as error:
+                expired = isinstance(error, BlueFixtureDenied) and error.code == "scope_expired"
+                if expired or observed_expiries:
+                    # Roll back work independently of terminal authorization decisions.
+                    db.execute("ROLLBACK TO authorized_effect")
+                    if expired:
+                        self._mark_expired(db, session_id)
+                    for expired_id in observed_expiries or ():
+                        self._mark_expired(db, expired_id)
+                    db.commit()
+                raise

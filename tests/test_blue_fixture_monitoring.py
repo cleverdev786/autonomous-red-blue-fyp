@@ -504,9 +504,11 @@ def test_b31_rotation_requires_a_newer_daemon_window_and_keeps_dedup_after_reope
 
 
 @pytest.mark.parametrize("fixture_monitoring", ["fixture-application"], indirect=True)
+@pytest.mark.parametrize("deadline", ["monitor", "scope"])
 def test_b31_retention_limit_and_failed_poll_leave_a_consistent_checkpoint(
     fixture_monitoring,
     monkeypatch,
+    deadline,
 ):
     from services.blue import observations
 
@@ -523,19 +525,34 @@ def test_b31_retention_limit_and_failed_poll_leave_a_consistent_checkpoint(
     assert before.counts.accepted == 1 and before.counts.dropped == 1
 
     fetch = source.records
+    initial_time = now[0]
+    expires_at = (
+        started.expires_at
+        if deadline == "monitor"
+        else sessions.read(*owner).session.scope.expires_at
+    )
 
     def expire_during_fetch(*args):
         value = fetch(*args)
-        now[0] = started.expires_at
+        now[0] = expires_at
         return value
 
     monkeypatch.setattr(observations, "MAX_OBSERVATIONS", 2)
     source.lines += (stdout(3, http_event(b"event-c")),)
     monkeypatch.setattr(source, "records", expire_during_fetch)
-    with pytest.raises(BlueFixtureDenied, match="monitor_expired"):
+    with pytest.raises(BlueFixtureDenied, match=f"{deadline}_expired"):
         collector.poll(*owner)
     assert collector.observations(*owner) == before
     assert BlueFixtureMonitoring(sessions).read(*owner).sources == progress.sources
+    if deadline == "scope":
+        now[0] = initial_time
+        with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+            monitor = BlueFixtureMonitoring(reopened)
+            assert monitor.read(*owner).status == "expired"
+            reads = source.reads
+            with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+                BlueLabCollector(monitor, source).poll(*owner)
+            assert source.reads == reads
 
 
 def test_b31_stdout_adapter_reassembles_frames_and_rejects_partial_lines(monkeypatch):

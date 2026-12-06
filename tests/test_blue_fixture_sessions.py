@@ -380,6 +380,45 @@ def test_b60_rejects_ambiguous_fixture_authorization(
     assert client.post(SESSIONS, json=payload, headers=headers).status_code == 201
 
 
+def test_fixture_json_boundary_rejects_invalid_media_and_bodies(fixture_console, fixture_store):
+    make_client, login, payload, _ = fixture_console
+    client = make_client()
+    headers = login(client)
+    store, _ = fixture_store
+    retained = store.database_path.read_bytes()
+    body = json.dumps(payload).encode().ljust(2048)
+    for content, media_type, status, code in (
+        (body, "text/plain", 415, "invalid_content_type"),
+        (b"{invalid json", "application/json", 422, "invalid_request"),
+    ):
+        denied = client.post(
+            SESSIONS, headers={**headers, "Content-Type": media_type}, content=content
+        )
+        assert denied.status_code == status
+        assert denied.json() == {"error": {"code": code}}
+        assert store.database_path.read_bytes() == retained
+
+    async def oversized_chunks():
+        yield body[:1024]
+        yield body[1024:] + b" "
+
+    oversized = client.post(
+        SESSIONS,
+        headers={**headers, "Content-Type": "application/json"},
+        content=oversized_chunks(),
+    )
+    assert oversized.status_code == 413
+    assert oversized.json() == {"error": {"code": "oversized_request"}}
+    assert store.database_path.read_bytes() == retained
+
+    accepted = client.post(
+        SESSIONS,
+        headers={**headers, "Content-Type": "application/json; charset=utf-8"},
+        content=body,
+    )
+    assert accepted.status_code == 201
+
+
 @pytest.mark.parametrize("mode", ["manual", "autonomous"])
 def test_b22_fixture_review_binds_diff_and_retains_rejection(fixture_console, mode):
     make_client, login, payload, _ = fixture_console

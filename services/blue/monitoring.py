@@ -12,6 +12,7 @@ from schemas.blue_monitoring import (
     FixtureSourceProgress,
     StartFixtureMonitoring,
 )
+from schemas.blue_team import BlueFixtureSessionStatus
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
 
 
@@ -28,26 +29,25 @@ class BlueFixtureMonitoring:
 
     @staticmethod
     def _effective_status(
-        monitor: FixtureMonitoringStatus, now: datetime, *, revoked: bool = False
+        monitor: FixtureMonitoringStatus, session: BlueFixtureSessionStatus, now: datetime
     ) -> FixtureMonitoringStatus:
         if monitor.status == "active":
-            if revoked:
+            if session.status == "revoked":
                 return monitor.model_copy(update={"status": "revoked"})
-            if monitor.expires_at <= now:
+            if session.status == "expired" or monitor.expires_at <= now:
                 return monitor.model_copy(update={"status": "expired"})
         return monitor
 
     def read(self, operator: str, session_id: UUID) -> FixtureMonitoringStatus:
         with self._sessions._connect() as db:
-            db.execute("BEGIN")
+            db.execute("BEGIN IMMEDIATE")
             session = self._sessions._session_row(db, operator, session_id)
             row = self._row(db, session_id)
             if row is None:
                 raise BlueFixtureDenied("monitor_not_found")
             monitor = FixtureMonitoringStatus.model_validate_json(row["state"])
-            return self._effective_status(
-                monitor, self._sessions._clock(), revoked=session["revoked"] is not None
-            )
+            now = self._sessions._clock()
+            return self._effective_status(monitor, self._sessions._status(db, session, now), now)
 
     def close_terminal(self, operator: str, session_id: UUID) -> FixtureMonitoringStatus:
         """Persist the terminal decision observed by an exiting lab collector."""
@@ -58,8 +58,9 @@ class BlueFixtureMonitoring:
             if row is None:
                 raise BlueFixtureDenied("monitor_not_found")
             recorded = FixtureMonitoringStatus.model_validate_json(row["state"])
+            now = self._sessions._clock()
             effective = self._effective_status(
-                recorded, self._sessions._clock(), revoked=session["revoked"] is not None
+                recorded, self._sessions._status(db, session, now), now
             )
             if effective.status == "active":
                 raise BlueFixtureDenied("monitor_active")

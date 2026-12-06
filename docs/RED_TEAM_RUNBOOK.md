@@ -2,7 +2,7 @@
 
 ## Start and stop
 
-Build the frontend and install the project's development dependencies as described in [README](../README.md). Run `./launch-mars.sh`, then sign in at `http://127.0.0.1:8090/dashboard/` with the separately supplied local credentials. No model, research database or operator bearer token is required. `GET /api/health` is the launcher's minimal app readiness endpoint.
+Build the frontend and install the project's development dependencies as described in [README](../README.md). Set the per-install [local sign-in configuration](OPERATOR_CONSOLE.md#local-sign-in-configuration) in the launcher environment. Run `./launch-mars.sh`, then sign in at `http://127.0.0.1:8090/dashboard/`. No model, research database or operator bearer token is required. `GET /api/health` is the launcher's minimal app readiness endpoint.
 
 The launcher starts only the default registered lab and local dashboard. ZAP remains on-demand. `./stop-mars.sh` verifies its recorded dashboard PID before sending TERM, then stops the default Compose project. The named lab volume is retained; the lab's startup reset initializes its synthetic baseline. Red database/evidence state is separate from that lab volume.
 

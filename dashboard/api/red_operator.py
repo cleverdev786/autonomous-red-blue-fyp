@@ -15,6 +15,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from dashboard.api.command_json import CommandTooLarge, decode_command
 from schemas.common import Identifier
 from schemas.red_team_state import (
     AssessmentState,
@@ -132,21 +133,17 @@ def register_red_operator(
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
 
-    async def command_body(request: Request, model):
+    async def command_body(request: Request, model, *, subject: str = "Command"):
         content_type = request.headers.get("content-type", "")
         if content_type.split(";", 1)[0].strip().lower() != "application/json":
             return None, _error(415, "invalid_content_type", "JSON content type required.")
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in request.stream():
-            total += len(chunk)
-            if total > (12288 if model is DeleteHistoryCommand else 2048):
-                return None, _error(413, "oversized_request", "Command is too large.")
-            chunks.append(chunk)
+        limit = 12288 if model is DeleteHistoryCommand else 2048
         try:
-            return model.model_validate_json(b"".join(chunks)), None
-        except (ValidationError, ValueError):
-            return None, _error(422, "invalid_request", "Command fields are invalid.")
+            return await decode_command(request, model, limit=limit), None
+        except CommandTooLarge:
+            return None, _error(413, "oversized_request", f"{subject} is too large.")
+        except (ValueError, RecursionError):
+            return None, _error(422, "invalid_request", f"{subject} fields are invalid.")
 
     def command_ok(data: RedCommandReceiptDTO, status_code: int = 202) -> JSONResponse:
         return JSONResponse(
@@ -636,23 +633,9 @@ def register_red_operator(
         blocked = authorize(request, mutation=True)
         if blocked is not None:
             return blocked
-        if (
-            request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            != "application/json"
-        ):
-            return _error(415, "invalid_content_type", "JSON content type required.")
-
-        chunks: list[bytes] = []
-        total = 0
-        async for chunk in request.stream():
-            total += len(chunk)
-            if total > 2048:
-                return _error(413, "oversized_request", "Review request is too large.")
-            chunks.append(chunk)
-        try:
-            data = ReviewIntent.model_validate_json(b"".join(chunks))
-        except ValidationError:
-            return _error(422, "invalid_request", "Review request fields are invalid.")
+        data, blocked = await command_body(request, ReviewIntent, subject="Review request")
+        if blocked is not None:
+            return blocked
 
         try:
             store = RedAssessmentStore(state_db)

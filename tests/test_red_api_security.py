@@ -2,6 +2,7 @@ from tests.http_support import ASGIClient
 
 """T08 protected Red operator action contracts. No dispatch or real scan."""
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -251,6 +252,51 @@ def test_invalid_json_and_large_body_do_not_write_events(site):
     assert huge.status_code == 413
     assert huge.json()["error"]["code"] == "oversized_request"
     assert RedEvidenceStore(store, Path(str(path) + ".evidence")).list_events(scope) == []
+
+
+@pytest.mark.parametrize("endpoint", ["/api/red/assessments", "/api/red/operator/reviews"])
+def test_duplicate_command_members_are_denied_before_writes(site, endpoint):
+    client, _, _, path = site
+    is_review = endpoint.endswith("/reviews")
+    payload = BODY
+    if not is_review:
+        payload = {
+            "request_id": "draft-request",
+            "target_id": "vulnerable-store",
+            "mode": "manual",
+            "approval_id": "draft-approval",
+        }
+    headers = {
+        **auth_headers(),
+        "X-Red-CSRF": csrf(client),
+        "Content-Type": "application/json; charset=utf-8",
+    }
+    duplicate = r'{"\u0072equest_id":"ambiguous-request", ' + json.dumps(payload)[1:]
+    retained = path.read_bytes()
+
+    denied = client.post(endpoint, headers=headers, content=duplicate)
+    assert denied.status_code == 422
+    assert denied.json()["error"]["code"] == "invalid_request"
+    assert path.read_bytes() == retained
+
+    accepted = client.post(endpoint, headers=headers, json=payload)
+    assert accepted.status_code == (202 if is_review else 201)
+
+
+def test_history_delete_keeps_its_larger_body_limit(site):
+    client, _, _, path = site
+    headers = {**auth_headers(), "X-Red-CSRF": csrf(client), "Content-Type": "application/json"}
+    endpoint = "/api/red/assessments/delete-history"
+    retained = path.read_bytes()
+    body = b'{"assessment_ids":["as-1"]}'.ljust(12288)
+
+    blocked_history = client.post(endpoint, headers=headers, content=body)
+    assert blocked_history.status_code == 409
+    assert blocked_history.json()["error"]["code"] == "history_conflict"
+    oversized = client.post(endpoint, headers=headers, content=body + b" ")
+    assert oversized.status_code == 413
+    assert oversized.json()["error"]["code"] == "oversized_request"
+    assert path.read_bytes() == retained
 
 
 def test_legacy_short_operator_secret_does_not_disable_local_access(site, monkeypatch):

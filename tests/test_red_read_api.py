@@ -191,7 +191,7 @@ def _get(app, path: str):
             session = next(item.kwargs["sessions"] for item in app.user_middleware
                            if item.cls is RequireLocalSession)
             return await client.get(path, headers={
-                **_headers(), "Cookie": f"mars_session={session.create()}",
+                **_headers(), "Cookie": f"mars_session={session.create('fixture-operator')}",
             })
 
     return asyncio.run(request())
@@ -203,7 +203,7 @@ def _delete_history(app, ids, *, csrf=True, authenticated=True, origin=ORIGIN):
                        if item.cls is RequireLocalSession)
         headers = {"Origin": origin}
         if authenticated:
-            headers["Cookie"] = f"mars_session={session.create()}"
+            headers["Cookie"] = f"mars_session={session.create('fixture-operator')}"
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
             if csrf:
                 challenge = await client.get("/api/red/operator/csrf", headers=headers)

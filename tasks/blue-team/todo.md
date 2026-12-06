@@ -1435,21 +1435,84 @@ git diff --check
 
 #### S04 — P2 Shared operator authentication
 
-- [ ] **Open.** Depends on S01. [Local authentication](../../dashboard/api/local_auth.py) can use checked-in fallback verifier settings if per-install configuration is missing or partial. Relevant to Q60 and B60.
+- **Audit finding.** [Local authentication](../../dashboard/api/local_auth.py) used checked-in fallback verifier settings when per-install configuration was missing or partial. S01 supplied the required offline verification boundary. This item supports Q60 and B60.
 - **Acceptance.** Operational sign-in requires complete, valid per-install credential configuration and fails closed when that configuration is missing or invalid. Preserve loopback access, session expiry and logout, trusted origins, mutation CSRF and unauthenticated minimal health behavior.
 - **Verification.** Use disposable credentials for missing, partial, invalid and valid configuration, wrong credentials, logout and protected-route access. Run shared auth and Red/Blue API denial regressions. Check that failures and logs expose no credential material.
 
+- [x] **Verified on 2026-12-06.** Owner-authorized S04 working-tree changes on `7679896`. Both consoles require an explicit username, salt and scrypt digest. Invalid settings deny sign-in before hashing or creating a session. Login and session status use the authenticated operator's identity, and auth validation errors omit submitted credential data. The [operator guide](../../docs/OPERATOR_CONSOLE.md#local-sign-in-configuration) documents the required launcher environment.
+- **Focused evidence.** Eleven cases failed before the fix. The final auth rerun passed **15** cases, including malformed requests and checks that disposable credential values were absent from failure responses and DEBUG logs. The combined selection passed **139** checks covering auth, minimal unauthenticated health, valid sign-in, wrong password, logout, expiry, trusted origins, Red/Blue protected APIs and mutation CSRF. The Red read fixtures now identify their synthetic session operator explicitly.
+- **Broader evidence.** The [S01 offline regression command](#s01--p1-offline-verification-boundary), starting at `bwrap` without the five parent opt-ins, passed **828** tests with **5** live skips and the same **16** deselections. The final auth rerun above used the stronger DEBUG capture assertions against the same production changes. No Docker or live security verification ran.
+- **Sol High review.** Standards identified a missing password length limit in setup guidance and gaps in the log assertions. Both were resolved. Spec review found no remaining S04 blockers. Ruff lint, the auth-file format checks and `git diff --check` passed. Full B60 acceptance remains open.
+
+```bash
+s04_sandbox=(bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / /
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py)
+"${s04_sandbox[@]}" .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  tests/test_local_auth.py tests/test_application.py tests/test_mars_backend_entrypoint.py \
+  tests/test_red_api_security.py tests/test_red_recon_api.py tests/test_red_read_api.py \
+  tests/test_red_write_api.py tests/test_blue_fixture_sessions.py
+"${s04_sandbox[@]}" .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  --tb=short tests/test_local_auth.py
+.venv/bin/ruff check --no-cache dashboard/api/local_auth.py tests/test_local_auth.py \
+  tests/test_red_read_api.py tests/test_red_recon_api.py
+.venv/bin/ruff format --check --no-cache dashboard/api/local_auth.py tests/test_local_auth.py
+git diff --check
+```
+
 #### S05 — P2 Consistent command decoding
 
-- [ ] **Open.** Depends on S01. The [Blue command parser](../../dashboard/api/blue_operator.py) explicitly rejects duplicate JSON members. The [Red parser](../../dashboard/api/red_operator.py) lacks that same ambiguity check. Relevant to Red command validation and B60 browser-to-API denials.
+- **Audit finding.** The [Blue command parser](../../dashboard/api/blue_operator.py) rejected duplicate JSON members. The [Red parser](../../dashboard/api/red_operator.py) accepted them. S01 supplied the required offline verification boundary. This item supports Red command validation and B60 browser-to-API denials.
 - **Acceptance.** Both command boundaries reject ambiguous JSON before state changes. Preserve endpoint-specific body limits, content-type requirements, Origin and CSRF checks, valid command shapes and response contracts. Reuse a bounded decoder where it preserves those contracts.
 - **Verification.** Cover duplicate members at the top level and in nested command data, invalid and oversized bodies, and a valid command in both consoles. Verify that denied writes leave state unchanged. Run the focused Red and Blue command and security suites.
 
+- [x] **Verified on 2026-12-06.** Owner-authorized S05 working-tree changes on `7679896` with the S04 working-tree changes present. The shared [bounded decoder](../../dashboard/api/command_json.py) rejects duplicate members recursively before Pydantic JSON-mode validation. Red retains its 2,048-byte command and review limits and its 12,288-byte history deletion limit. Blue retains its 2,048-byte limit. Each console retains its media type check, Origin and CSRF checks, and response envelopes.
+- **Focused evidence.** Before the fix, the duplicate Red requests returned `201` for draft creation and `202` for review recording. After the fix they returned `422`, preserved the database byte-for-byte and accepted a subsequent valid request. Blue denied top-level and nested duplicates, malformed JSON, non-JSON media types and oversized input without writes. The Red history and Blue fixture limits were checked at their exact boundaries. The combined security and command run passed **126 tests**. The final six-case rerun passed with **51 deselections** and verified that Blue also enforces the limit across multiple streamed chunks.
+- **Broader evidence.** The [S01 offline regression command](#s01--p1-offline-verification-boundary), starting at `bwrap` without the five parent opt-ins, passed **832** tests with **5** live skips and the same **16** deselections. It used the initial single-buffer oversize case. The final focused run exercised the same production code with multi-chunk input. No Docker or live security verification ran.
+- **Sol High review.** Standards identified the missing cumulative-stream coverage, which the final test covers. Spec review found no remaining S05 blockers. Ruff lint, the new decoder's format check and `git diff --check` passed. Full B60 acceptance remains open.
+
+```bash
+s05_sandbox=(bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / /
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py)
+"${s05_sandbox[@]}" .venv/bin/python -B -m pytest -q -p no:cacheprovider \
+  tests/test_red_api_security.py tests/test_red_write_api.py tests/test_red_read_api.py \
+  tests/test_red_recon_api.py tests/test_blue_fixture_sessions.py tests/test_local_auth.py
+"${s05_sandbox[@]}" .venv/bin/python -B -m pytest -q -p no:cacheprovider --tb=short \
+  tests/test_red_api_security.py tests/test_blue_fixture_sessions.py \
+  -k 'duplicate_command_members or larger_body_limit or ambiguous_fixture_authorization or fixture_json_boundary'
+.venv/bin/ruff check --no-cache dashboard/api/command_json.py dashboard/api/red_operator.py \
+  dashboard/api/blue_operator.py tests/test_red_api_security.py tests/test_blue_fixture_sessions.py
+.venv/bin/ruff format --check --no-cache dashboard/api/command_json.py
+git diff --check
+```
+
 #### S06 — P2 Durable Blue authorization expiry
 
-- [ ] **Open.** Depends on S01. [Blue session status](../../services/blue/sessions.py) computes scope expiry from wall time. The existing [B61 lease verification](#b61--recovery-and-reliability-fault-suite) covers durable observed lease expiry within a valid scope. Authorization expiry across rollback remains open under Q59 and B42/B60/B61.
+- **Audit finding.** [Blue session status](../../services/blue/sessions.py) previously computed scope expiry from wall time alone. The existing [B61 lease verification](#b61--recovery-and-reliability-fault-suite) covers durable observed lease expiry within a valid scope. S01 supplied the required offline verification boundary.
 - **Acceptance.** An expired grant cannot become active again across a clock rollback or reopen. Authorization checks at affected effect boundaries fail closed when expiry cannot be established safely. Preserve revocation, the explicit authorization boundary, and already-terminal job and lease state.
 - **Verification.** Use deterministic clock and store-reopen tests spanning scope expiry while a valid lease exists. Check denial before mutations and queued effects under the expired grant, durable terminal state across reopen, revocation, and unaffected valid-scope behavior. Report fixture results with their scope and retain the operational recovery and denial gates.
+
+- [x] **Fixture slice verified on 2026-12-06.** Owner-authorized S06 working-tree changes on `7679896` with S04 and S05 changes present. The store persists terminal scope expiry and checks each grant against both its wall deadline and Linux elapsed time tied to its boot and time namespace. New grants require a usable clock. A reopened grant without a trustworthy elapsed-time anchor is ineligible for effects. Earlier fixture stores remain readable without a migration, with their unanchored grants ineligible.
+- **Effect boundaries.** Session commands, queue operations and monitoring transactions recheck scope. Expiry can survive rollback independently of denied writes, including when one claim observes that another grant's slot reservation has expired. An eligible grant can take the slot without redelivering the expired grant's work. Revocation and existing terminal jobs retain their state. Historical monitoring remains readable and projects the expired grant as terminal.
+- **Focused evidence.** Four regressions reproduced authorization revival after wall-clock rollback and reopen. Sol High Standards review identified a second rollback during a competing claim. That fixture reproduced loss of the first observed expiry before the follow-up fix. The final **99** focused tests passed, including elapsed expiry before first observation, changed or unavailable clock anchors, legacy history, denial with an active lease, both expiry decisions surviving a failed claim, and inert collection rollback with no extra read after reopening. Sol High Spec review found no production blocker. The final competing-claim test also checks both queue rows after denial.
+- **Broader evidence.** The [S01 offline regression command](#s01--p1-offline-verification-boundary), starting at `bwrap` without the five parent opt-ins, passed **843** tests with **5** live skips and the same **16** deselections. The final focused run includes the additional queue-row assertions. Ruff lint, formatting and `git diff --check` passed.
+- **Evidence limits.** These are disposable fixture and injected-clock results. Actual reboot, suspend and operational recovery were not exercised. No Docker or live security verification ran. Full B42/B60/B61 and operational denial gates remain open.
+
+```bash
+bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
+  --tmpfs /tmp --tmpfs /run --dev /dev --proc /proc \
+  .venv/bin/python -B tasks/blue-team/qualification/run_isolated.py \
+  .venv/bin/python -B -m pytest -q -p no:cacheprovider --tb=short \
+  tests/test_blue_fixture_queue.py tests/test_blue_fixture_sessions.py \
+  tests/test_blue_fixture_monitoring.py tests/test_blue_fixture_handoffs.py
+s06_files=(services/blue/sessions.py services/blue/queue.py services/blue/monitoring.py
+  services/blue/lab_monitoring.py services/blue/crs_monitoring.py
+  tests/test_blue_fixture_queue.py tests/test_blue_fixture_monitoring.py)
+.venv/bin/ruff check --no-cache "${s06_files[@]}"
+.venv/bin/ruff format --check --no-cache "${s06_files[@]}"
+git diff --check
+```
 
 
 ## Phase 8 — Evaluation

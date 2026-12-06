@@ -50,7 +50,7 @@ class BlueLabCollector:
         ).fetchone()
 
     def start(self, operator: str, session_id: UUID, container_id: str) -> None:
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+        with self._sessions._authorized_transaction(operator, session_id) as (db, scope, now):
             monitor = self._active(db, session_id, now)
             binding = self._binding(db, session_id)
             if binding is not None:
@@ -63,7 +63,7 @@ class BlueLabCollector:
                 started = self._source.identity(container_id, session_id)
             except SourceUnavailable:
                 raise BlueFixtureDenied("monitor_source_unavailable") from None
-            self._monitoring._require_active(monitor, self._sessions._clock())
+            self._monitoring._require_active(monitor, self._sessions._effect_time(db, scope))
             db.execute(
                 "INSERT INTO lab_monitor_sources VALUES (?, ?, ?, ?, NULL)",
                 (str(session_id), container_id, started, now.isoformat()),
@@ -77,7 +77,7 @@ class BlueLabCollector:
 
     def _poll_application(self, operator: str, session_id: UUID) -> FixtureMonitoringStatus:
         # Serialize one short source read with stop/revocation. No reader survives the poll.
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+        with self._sessions._authorized_transaction(operator, session_id) as (db, scope, now):
             monitor = self._active(db, session_id, now)
             binding = self._binding(db, session_id)
             if binding is None:
@@ -86,7 +86,7 @@ class BlueLabCollector:
             anchor = binding["anchor"]
 
             def require_active() -> None:
-                self._monitoring._require_active(monitor, self._sessions._clock())
+                self._monitoring._require_active(monitor, self._sessions._effect_time(db, scope))
 
             key_id = str(session_id)
             state, key = load_ingestion(db, key_id)

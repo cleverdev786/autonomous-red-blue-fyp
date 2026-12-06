@@ -14,21 +14,28 @@ from services.blue.queue import BlueFixtureQueue
 from services.blue.sessions import BlueFixtureDenied, BlueFixtureSessions
 
 
+def confirmed_scope(expires_at):
+    return CreateBlueFixtureSession(
+        request_id="scope",
+        confirmed=True,
+        scope=BlueFixtureScope(
+            target_id="blue-fixture",
+            source_snapshot="blue-fixture-v1",
+            mode="manual",
+            expires_at=expires_at,
+        ),
+    )
+
+
 @pytest.fixture
 def fixture_queue():
     now = [datetime(2026, 12, 3, tzinfo=UTC)]
     with BlueFixtureSessions(clock=lambda: now[0]) as sessions:
 
         def authorize(operator):
-            scope = BlueFixtureScope(
-                target_id="blue-fixture",
-                source_snapshot="blue-fixture-v1",
-                mode="manual",
-                expires_at=now[0] + timedelta(minutes=20),
-            )
             record, _ = sessions.create(
                 operator,
-                CreateBlueFixtureSession(request_id="scope", confirmed=True, scope=scope),
+                confirmed_scope(now[0] + timedelta(minutes=20)),
             )
             return operator, record.session_id
 
@@ -245,6 +252,140 @@ def test_revocation_and_expiry_are_rechecked_after_admission(fixture_queue):
     now[0] += timedelta(seconds=1)
     with pytest.raises(BlueFixtureDenied, match="scope_expired"):
         queue.claim_next(*bob)
+
+
+@pytest.mark.parametrize("observe", ["read", "list", "command", "complete"])
+def test_scope_expiry_survives_rollback_and_releases_the_slot(fixture_queue, observe):
+    sessions, queue, authorize, now = fixture_queue
+    alice = authorize("alice")
+    first = queue.admit(*alice, job("first"))
+    completed = queue.claim_next(*alice)
+    queue.complete(*alice, first.operation_id, completed.lease_id)
+    now[0] += timedelta(minutes=19, seconds=59)
+    bob = authorize("bob")
+    waiting = queue.admit(*bob, job("waiting"))
+    pending = queue.admit(*alice, job("pending"))
+    queued = queue.admit(*alice, job("other"))
+    lease = queue.claim_next(*alice)
+    assert lease.operation_id == pending.operation_id
+    assert lease.lease_expires_at == now[0] + timedelta(seconds=1)
+    now[0] += timedelta(seconds=1)
+
+    check_scope = BlueFixtureCommand(action="check_scope")
+    if observe == "read":
+        assert sessions.read(*alice).status == "expired"
+    elif observe == "list":
+        assert sessions.list_recent("alice")[0].status == "expired"
+    else:
+        with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+            if observe == "command":
+                sessions.submit(*alice, check_scope)
+            else:
+                queue.complete(*alice, lease.operation_id, lease.lease_id)
+
+    now[0] -= timedelta(seconds=1)
+    with BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0]) as reopened:
+        queue = BlueFixtureQueue(reopened)
+        assert reopened.read(*alice).status == "expired"
+        with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+            reopened.submit(*alice, BlueFixtureCommand(action="revoke"))
+        with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+            queue.claim_next(*alice)
+        with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+            queue.complete(*alice, lease.operation_id, lease.lease_id)
+        assert queue.claim_next(*bob).operation_id == waiting.operation_id
+        # The stale slot is retired without altering the earlier completed job.
+        with closing(sqlite3.connect(reopened.database_path)) as db:
+            assert dict(
+                db.execute(
+                    "SELECT operation_id, state FROM fixture_jobs WHERE session_id = ?",
+                    (str(alice[1]),),
+                )
+            ) == {
+                str(first.operation_id): "completed",
+                str(lease.operation_id): "expired",
+                str(queued.operation_id): "queued",
+            }
+
+
+@pytest.mark.parametrize(
+    "untrustworthy_tick",
+    [("original-boot", 21_000_000_000), ("new-boot", 2_000_000_000), None, ("original-boot", 0)],
+    ids=["elapsed-before-observation", "new-clock-epoch", "no-clock", "elapsed-clock-rewound"],
+)
+def test_reopened_scope_fails_closed_when_wall_time_cannot_prove_validity(untrustworthy_tick):
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    tick = [("original-boot", 1_000_000_000)]
+    command = confirmed_scope(now + timedelta(seconds=20))
+    with BlueFixtureSessions(clock=lambda: now, boot_clock=lambda: tick[0]) as sessions:
+        grant, _ = sessions.create("alice", command)
+        owner = ("alice", grant.session_id)
+        queue = BlueFixtureQueue(sessions)
+        queue.admit(*owner, job("write"))
+        lease = queue.claim_next(*owner)
+        assert lease.lease_expires_at == command.scope.expires_at
+        tick[0] = untrustworthy_tick
+        with BlueFixtureSessions.reopen(
+            sessions.database_path,
+            clock=lambda: now - timedelta(seconds=1),
+            boot_clock=lambda: tick[0],
+        ) as reopened:
+            queue = BlueFixtureQueue(reopened)
+            with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+                queue.complete(*owner, lease.operation_id, lease.lease_id)
+            with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+                reopened.create("alice", command)
+
+        tick[0] = ("original-boot", 1_000_000_000)
+        assert sessions.read(*owner).status == "expired"
+
+
+def test_legacy_scope_without_elapsed_anchor_is_readable_but_ineligible(fixture_queue):
+    sessions, queue, authorize, _ = fixture_queue
+    owner = authorize("alice")
+    queued = queue.admit(*owner, job("historical"))
+    with closing(sqlite3.connect(sessions.database_path)) as db, db:
+        db.execute("DROP TABLE fixture_scope_deadlines")
+
+    retained = sessions.database_path.read_bytes()
+    assert sessions.read(*owner).status == "expired"
+    with pytest.raises(BlueFixtureDenied, match="scope_expired"):
+        queue.claim_next(*owner)
+    with closing(sqlite3.connect(sessions.database_path)) as db:
+        assert db.execute(
+            "SELECT state FROM fixture_jobs WHERE operation_id = ?", (str(queued.operation_id),)
+        ).fetchone() == ("queued",)
+    assert sessions.database_path.read_bytes() == retained
+
+
+def test_expiry_of_slot_owner_survives_failed_claim_by_another_owner(fixture_queue):
+    sessions, queue, authorize, now = fixture_queue
+    alice = authorize("alice")
+    expires_at = sessions.read(*alice).session.scope.expires_at
+    now[0] = expires_at - timedelta(seconds=1)
+    bob = authorize("bob")
+    bob_expiry = sessions.read(*bob).session.scope.expires_at
+    queue.admit(*alice, job("active"))
+    waiting = queue.admit(*bob, job("waiting"))
+    active = queue.claim_next(*alice)
+    assert active.lease_expires_at == expires_at
+
+    samples = iter((expires_at, bob_expiry))
+    with (
+        BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: next(samples)) as reopened,
+        pytest.raises(BlueFixtureDenied, match="scope_expired"),
+    ):
+        BlueFixtureQueue(reopened).claim_next(*bob)
+
+    assert sessions.read(*alice).status == "expired"
+    assert sessions.read(*bob).status == "expired"
+    with closing(sqlite3.connect(sessions.database_path)) as db:
+        assert db.execute(
+            "SELECT operation_id, state, lease_id FROM fixture_jobs ORDER BY rowid"
+        ).fetchall() == [
+            (str(active.operation_id), "leased", str(active.lease_id)),
+            (str(waiting.operation_id), "queued", None),
+        ]
 
 
 def test_job_requests_have_no_executable_fields(fixture_queue):

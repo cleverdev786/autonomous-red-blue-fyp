@@ -64,7 +64,7 @@ class BlueCRSCollector:
     def start(self, operator: str, session_id: UUID, proxy_id: str) -> None:
         """Register an existing trusted host proxy. Never launch or re-route traffic."""
         session = str(session_id)
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+        with self._sessions._authorized_transaction(operator, session_id) as (db, scope, now):
             monitor = self._monitor(db, session_id)
             self._monitoring._require_active(monitor, now)
             if _SOURCE not in monitor.sources:
@@ -78,7 +78,7 @@ class BlueCRSCollector:
                 started = self._origin(db, session).identity(proxy_id, session_id)
             except SourceUnavailable:
                 raise BlueFixtureDenied("crs_source_unavailable") from None
-            self._monitoring._require_active(monitor, self._sessions._clock())
+            self._monitoring._require_active(monitor, self._sessions._effect_time(db, scope))
             db.execute("""
                 CREATE TABLE IF NOT EXISTS lab_crs_sources (
                     session_id TEXT PRIMARY KEY REFERENCES lab_monitor_sources(session_id),
@@ -95,7 +95,7 @@ class BlueCRSCollector:
 
     def poll(self, operator: str, session_id: UUID) -> FixtureMonitoringStatus:
         session = str(session_id)
-        with self._sessions._authorized_transaction(operator, session_id) as (db, _, now):
+        with self._sessions._authorized_transaction(operator, session_id) as (db, scope, now):
             monitor = self._monitor(db, session_id)
             self._monitoring._require_active(monitor, now)
             binding = _binding(db, session)
@@ -103,7 +103,7 @@ class BlueCRSCollector:
                 return monitor
 
             def require_active():
-                self._monitoring._require_active(monitor, self._sessions._clock())
+                self._monitoring._require_active(monitor, self._sessions._effect_time(db, scope))
 
             before = _Checkpoint.model_validate_json(binding["checkpoint"])
             after = before
@@ -191,13 +191,12 @@ class BlueCRSCollector:
         """Read both sources from a single authorized snapshot before correlation."""
         session = str(session_id)
         with self._sessions._connect() as db:
-            db.execute("BEGIN")
+            db.execute("BEGIN IMMEDIATE")
             owner = self._sessions._session_row(db, operator, session_id)
             monitor = self._monitor(db, session_id)
+            now = self._sessions._clock()
             effective = self._monitoring._effective_status(
-                monitor,
-                self._sessions._clock(),
-                revoked=owner["revoked"] is not None,
+                monitor, self._sessions._status(db, owner, now), now
             )
             application = read_observations(
                 db, session, monitor.sources.get(_APP, FixtureSourceProgress())

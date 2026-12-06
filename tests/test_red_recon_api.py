@@ -125,7 +125,8 @@ def _get(app, path: str, *, headers: dict[str, str], authenticated=True):
             if authenticated:
                 sessions = next(item.kwargs["sessions"] for item in app.user_middleware
                                 if item.cls is RequireLocalSession)
-                supplied = {**headers, "Cookie": f"mars_session={sessions.create()}"}
+                token = sessions.create("fixture-operator")
+                supplied = {**headers, "Cookie": f"mars_session={token}"}
             return await client.get(path, headers=supplied)
 
     return asyncio.run(request())

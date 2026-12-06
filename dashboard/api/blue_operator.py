@@ -1,6 +1,5 @@
 """Authenticated Blue fixture session reads and commands."""
 
-import json
 import secrets
 import sqlite3
 from typing import TypeVar
@@ -12,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
+from dashboard.api.command_json import CommandTooLarge, decode_command
 from schemas.blue_monitoring import FixtureMonitoringCommand
 from schemas.blue_team import (
     BlueFixtureCommand,
@@ -30,13 +30,6 @@ from verification.blue_verification import (
 )
 
 Command = TypeVar("Command", bound=BaseModel)
-
-
-def unique_json_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    members = dict(pairs)
-    if len(members) != len(pairs):
-        raise ValueError("Duplicate JSON member")
-    return members
 
 
 def response(content: dict, status: int = 200) -> JSONResponse:
@@ -113,15 +106,10 @@ def register_blue_fixture_operator(
         media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
             return error(415, "invalid_content_type")
-        body = bytearray()
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > 2048:
-                return error(413, "oversized_request")
-            body.extend(chunk)
         try:
-            # Conflicting values cannot establish explicit authorization.
-            json.loads(body.decode("utf-8"), object_pairs_hook=unique_json_members)
-            return model.model_validate_json(body)
+            return await decode_command(request, model, limit=2048)
+        except CommandTooLarge:
+            return error(413, "oversized_request")
         except (ValueError, RecursionError):
             return error(422, "invalid_request")
 

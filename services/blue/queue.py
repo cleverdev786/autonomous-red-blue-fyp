@@ -109,21 +109,30 @@ class BlueFixtureQueue:
             return self._load(db, session_id, operation_id, now)
 
     def claim_next(self, operator: str, session_id: UUID) -> BlueFixtureJob | None:
-        with self._sessions._authorized_transaction(operator, session_id) as (db, session, now):
-            # There is no execution to reconcile. Retire the fixture lease without redelivery.
-            db.execute("""
-                UPDATE fixture_jobs SET state = 'cancelled'
-                WHERE state = 'leased' AND session_id IN (SELECT session_id FROM revocations)
-            """)
-            db.execute(
-                """
-                UPDATE fixture_jobs SET state = 'expired'
-                WHERE state = 'leased' AND lease_expires_at <= ?
-                """,
-                (now.isoformat(timespec="microseconds"),),
-            )
-            if db.execute("SELECT 1 FROM fixture_jobs WHERE state = 'leased'").fetchone():
-                return None
+        observed_expiries: set[UUID] = set()
+        with self._sessions._authorized_transaction(
+            operator, session_id, observed_expiries=observed_expiries
+        ) as (db, session, now):
+            active = db.execute("SELECT * FROM fixture_jobs WHERE state = 'leased'").fetchone()
+            if active is not None:
+                owner = db.execute(
+                    """SELECT authorization, revocations.session_id AS revoked
+                       FROM sessions LEFT JOIN revocations USING (session_id)
+                       WHERE sessions.session_id = ?""",
+                    (active["session_id"],),
+                ).fetchone()
+                status = self._sessions._status(db, owner, now).status
+                if status == "active":
+                    if self._expire_if_elapsed(db, active, now).state == "leased":
+                        return None
+                else:
+                    if status == "expired":
+                        observed_expiries.add(UUID(active["session_id"]))
+                    # Retire only the reservation. The old grant never regains queue access.
+                    db.execute(
+                        "UPDATE fixture_jobs SET state = ? WHERE operation_id = ?",
+                        ("cancelled" if status == "revoked" else "expired", active["operation_id"]),
+                    )
             queued = db.execute(
                 """
                 SELECT operation_id FROM fixture_jobs
