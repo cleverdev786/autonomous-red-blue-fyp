@@ -2,6 +2,8 @@
 
 Task status is recorded below. No implementation permission implied. Use [plan.md](plan.md) for commands, approvals and checkpoint rules; [requirements.md](requirements.md) maps every accepted decision. Paths are proposed and must be reconciled with actual checkout. Each task is a bounded focused slice (target S/M, roughly 1–5 source files; split if larger). Tests first for behavior; include denial/edge case, record commands/results/skips. Explicit authorization for each task and separately for live tests, installs, destructive operations and Git development commits. Do not start next task automatically. At every checkpoint, verify completed slices and review before proceeding.
 
+**Current checkpoint (2026-12-06).** See the [post-B63 audit](#post-b63-audit-checkpoint) and [stabilization checklist](#stabilization-checklist).
+
 
 ## Phase 0 — Qualification
 
@@ -1320,6 +1322,62 @@ The owner accepted the B61 fixture slice on 2026-12-05.
 **Remaining acceptance.** Full B63 remains open pending full B55, B62, separately authorized Red live compatibility, and browser acceptance of the operational workflows and states once available. The synthetic Red history overlap remains open. B62 stays deferred and this slice grants no operational execution authority.
 
 > Checkpoint after B63: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
+
+## Post-B63 audit checkpoint
+
+The owner accepted the consolidated read-only audit as a planning checkpoint on 2026-12-06. The audit inspected `feat/blue-team` at `fe89cbe`, using `5d9c5d4` for the Blue comparison and `development` for the wider comparison. Independent Standards and Spec reviewers used GPT-6.2 Sol High. Diff hygiene, shell syntax, all 104 decision IDs and the three recorded B07 metadata digests were checked directly. Application, browser and Docker results below are recorded evidence.
+
+| Area | Audit disposition and evidence |
+|---|---|
+| Red | The normal launcher serves Red with durable queue and evidence records. The [historical Red report](../../docs/RED_TEAM_ACCEPTANCE_REPORT.md) records measured Docker activity for an earlier checkout. Current runtime regression evidence uses a [substituted command runner](../../tests/test_red_runtime.py). B63 Red browser evidence uses synthetic data and records zero API requests. Fresh Red live compatibility and normal-startup recovery remain open. |
+| Blue qualification | [B07](qualification-results.md#final-signoff) covers benign verifier feasibility and provisioning. [B14](#b14--immutable-snapshot-and-isolated-workspace) and [B18](#b18--evidence-derived-generated-security-test) include bounded disposable Docker evidence for provenance and benign isolation. The B18 run used real draft source with fixture confirmation and grant. It credited zero candidate gates. |
+| Monitoring | [B30–B32](#b30--authorized-monitoring-lifecycle) record qualified disposable collection and CRS observations. CRS saw eight proxied requests and had zero links for eight direct requests. [B33](#b33--triage-grouping-and-independent-classification) classification and grouping were exercised offline. Keep coverage truthful under Q99. [Red reconnaissance](../../services/red_runtime.py) uses registry candidates. ZAP adapter work remains R01 in the [deferred backlog](../post-blue-improvements.md). |
+| Fixture demo | The core sequence reached [B63](#b63--application-regression-and-ui-acceptance). The record contains 792 offline passes, five live skips, 12 deselections, 11 frontend checks and the production build. Blue browser checks used authenticated, persisted fixture state. The [app factory](../../dashboard/api/console.py) keeps fixture Blue and normal Red in separate console modes. Fixture reports remain ineligible for approval, auto-acceptance and commit. |
+| Operational blockers | [B18/G8](#g8-measurement-protocol--first-store-sqlalchemy-case) still needs genuine protected confirmation and the approved independent source and defect-specific behavioral evidence. The binding code exists, and the [protected observation reader](../../services/blue/baseline_records.py) has no producer. B19 still requires the protected exact-candidate report with G1–G12, separate G6/G7 evidence, and all eight G9 legitimate checks. Full B34/B35 retain B26 as a prerequisite. Full B55/B60/B61/B63 remain open, B62 stays deferred, and B70–B73 retain their prerequisites. |
+
+The audit scope includes the six stabilization items below. Keep the B18 infrastructure freeze, the existing [G8 measurement protocol](#g8-measurement-protocol--first-store-sqlalchemy-case), and the [104 accepted decisions](requirements.md). Preserve the earlier driver-binding work as historical qualification evidence. Major UI/UX redesign and [R10](../post-blue-improvements.md) remain deferred until functional integration. Required UI wiring and acceptance remain part of B50–B55 and B63.
+
+### Stabilization checklist
+
+This is a proposed implementation order for owner review. S01 comes first so offline verification can be trusted. S02 establishes the fresh-start path needed by S03. S04–S06 are independent of each other after S01 and are listed in review order. The listed operational boundaries explain where each result is needed. They leave the Blue task dependency graph and gate criteria intact.
+
+For each authorized item, add the smallest focused failing regression first, cover the denial or failure path, and run the affected regressions, Ruff where applicable, and `git diff --check`. Record the revision, actual commands and results, skips, deselections and evidence limitations. Use disposable state and inert dependencies for offline tests. Obtain separate authorization for live work and Q103 approval before changing retained Red behavior. Review each item before starting the next.
+
+#### S01 — P1 Offline verification boundary
+
+- [ ] **Open.** First proposed item. The [qualification wrapper](qualification/run_isolated.py) clears obsolete Red flag names and can inherit the [current Red live opt-ins](../../docs/TESTING.md#explicit-live-docker-acceptance). Its path redirection relies on the caller for process isolation. The B63 record documents the additional isolation actually used.
+- **Acceptance.** Offline verification fails closed against inherited live opt-ins. Child processes use disposable database, seed, scenario, home and temporary paths. Existing separately authorized live verification retains its explicit boundary. Apply before relying on the offline entry point for stabilization evidence.
+- **Verification.** Use an inert child to inspect the inherited environment with every current Red and Blue live opt-in set in the parent. Check that the child sees none of them, the parent's settings are preserved, and fixture paths stay disposable. Review against the actual test opt-in definitions without starting Docker or any security test.
+
+#### S02 — P1 Fresh-profile startup
+
+- [ ] **Open.** Depends on S01. The [launcher](../../launch-mars.sh) prepares its PID and log directory. The [app factory](../../dashboard/api/console.py) opens the default Red SQLite path under a different parent, and the [store](../../services/red_assessment_store.py) assumes that parent exists.
+- **Acceptance.** A clean operator profile gets a private application state directory before SQLite opens. The existing database location and existing state remain usable. Startup fails clearly if the state location is unusable.
+- **Verification.** Exercise the normal app startup path with a disposable fresh home and an inert worker. Verify directory permissions, the minimal health response, second startup against the same state and a failure case with an unusable parent. Run the launcher, app entry point and Red store regressions.
+
+#### S03 — P1 Red restart and durable evidence
+
+- [ ] **Open.** Depends on S02. The [normal worker](../../services/red_runtime.py) retains verification input in memory while receipts persist. [Abandoned-lease recovery](../../services/red_assessment_recovery.py) has no normal-startup caller. This is R02 and affects the retained Red restart contract and B42/B61/B63 compatibility evidence.
+- **Acceptance.** At startup, recovery distinguishes abandoned work from active ownership. Existing protected evidence remains attributable and intact. Sufficient evidence supports the correct resumed or reconciled state. Missing or ambiguous evidence stays inconclusive, with zero duplicate effects. Preserve existing Red contracts.
+- **Verification.** Exercise the normal startup boundary with an inert runner and durable disposable records. Cover reopen after receipt persistence, interruption before a trustworthy receipt, missing or mismatched evidence, an active lease and repeated restart. Assert evidence integrity and dispatch counts. Record actual restart acceptance separately where the release checklist requires authorized live evidence.
+
+#### S04 — P2 Shared operator authentication
+
+- [ ] **Open.** Depends on S01. [Local authentication](../../dashboard/api/local_auth.py) can use checked-in fallback verifier settings if per-install configuration is missing or partial. Relevant to Q60 and B60.
+- **Acceptance.** Operational sign-in requires complete, valid per-install credential configuration and fails closed when that configuration is missing or invalid. Preserve loopback access, session expiry and logout, trusted origins, mutation CSRF and unauthenticated minimal health behavior.
+- **Verification.** Use disposable credentials for missing, partial, invalid and valid configuration, wrong credentials, logout and protected-route access. Run shared auth and Red/Blue API denial regressions. Check that failures and logs expose no credential material.
+
+#### S05 — P2 Consistent command decoding
+
+- [ ] **Open.** Depends on S01. The [Blue command parser](../../dashboard/api/blue_operator.py) explicitly rejects duplicate JSON members. The [Red parser](../../dashboard/api/red_operator.py) lacks that same ambiguity check. Relevant to Red command validation and B60 browser-to-API denials.
+- **Acceptance.** Both command boundaries reject ambiguous JSON before state changes. Preserve endpoint-specific body limits, content-type requirements, Origin and CSRF checks, valid command shapes and response contracts. Reuse a bounded decoder where it preserves those contracts.
+- **Verification.** Cover duplicate members at the top level and in nested command data, invalid and oversized bodies, and a valid command in both consoles. Verify that denied writes leave state unchanged. Run the focused Red and Blue command and security suites.
+
+#### S06 — P2 Durable Blue authorization expiry
+
+- [ ] **Open.** Depends on S01. [Blue session status](../../services/blue/sessions.py) computes scope expiry from wall time. The existing [B61 lease verification](#b61--recovery-and-reliability-fault-suite) covers durable observed lease expiry within a valid scope. Authorization expiry across rollback remains open under Q59 and B42/B60/B61.
+- **Acceptance.** An expired grant cannot become active again across a clock rollback or reopen. Authorization checks at affected effect boundaries fail closed when expiry cannot be established safely. Preserve revocation, the explicit authorization boundary, and already-terminal job and lease state.
+- **Verification.** Use deterministic clock and store-reopen tests spanning scope expiry while a valid lease exists. Check denial before mutations and queued effects under the expired grant, durable terminal state across reopen, revocation, and unaffected valid-scope behavior. Report fixture results with their scope and retain the operational recovery and denial gates.
 
 
 ## Phase 8 — Evaluation
