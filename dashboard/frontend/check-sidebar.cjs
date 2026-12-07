@@ -7,7 +7,7 @@ const loaded = {exports: compile("src/routes.ts")};
 
 const { primaryRoutes } = loaded.exports;
 assert.deepEqual(primaryRoutes.map(route => route.title),
-  ["Overview", "Red Team"]);
+  ["Overview", "Red Team", "Blue Team"]);
 assert(primaryRoutes.every(route => route.path.startsWith("/dashboard/")));
 const app = fs.readFileSync("src/App.tsx", "utf8");
 const css = fs.readFileSync("src/product.css", "utf8");
@@ -29,6 +29,25 @@ for (const token of ['aria-label={item.title}', 'className="nav-label"',
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
+const { default: App } = compile("src/App.tsx");
+function renderApp(pathname, blueFixture = false) {
+  global.window = { location: { pathname }, localStorage: { getItem: () => null } };
+  try {
+    return renderToStaticMarkup(React.createElement(App, { blueFixture }));
+  } finally {
+    delete global.window;
+  }
+}
+const blueLanding = renderApp("/dashboard/blue-team");
+assert.match(blueLanding, /aria-label="Blue Team"[^>]*aria-current="page"/);
+assert.match(blueLanding, /Red assessment history/);
+assert.match(blueLanding, /Blue continuation unavailable/);
+assert.doesNotMatch(blueLanding, /<form|Blue fixture console/);
+const fixtureLanding = renderApp("/dashboard/blue-team", true);
+assert.match(fixtureLanding, /Fixture session history/);
+assert.doesNotMatch(fixtureLanding, /Red assessment history/);
+assert.match(renderApp("/dashboard/blue-team/setup"), /Blue fixture console unavailable/);
+
 const sidebarModule = {exports: compile("src/components/ui/sidebar.tsx")};
 
 const { Sidebar, SidebarLink } = sidebarModule.exports;
@@ -46,4 +65,4 @@ assert.match(mobile, /aria-modal="true"/);
 assert(app.includes("<Sidebar open={menuOpen}>"));
 assert(app.includes("<SidebarLink key={item.path}"));
 assert(!app.includes('href="#"'), "Sidebar links must point to real routes");
-console.log("MARS sidebar: two real routes, desktop hover/focus, mobile drawer, accessible labels = PASS");
+console.log("MARS sidebar: three routes, desktop hover/focus, mobile drawer, accessible labels = PASS");

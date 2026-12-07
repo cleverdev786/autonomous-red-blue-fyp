@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const loaded = {exports: compile("src/routes.ts")};
 
 const {primaryRoutes,resolveRoute,assessmentPath,blueSessionPath,blueSetupPath,blueMonitoringPath,blueInvestigationsPath}=loaded.exports;
-assert.deepEqual(primaryRoutes.map(r=>r.title),["Overview","Red Team"]);
+assert.deepEqual(primaryRoutes.map(r=>r.title),["Overview","Red Team","Blue Team"]);
 for(const route of primaryRoutes) for(const path of [route.path,route.path+"/"]) assert.deepEqual(resolveRoute(path),route);
 assert.equal(resolveRoute("/dashboard").title,"Overview");
 assert.equal(resolveRoute(assessmentPath("assessment-demo")).assessmentId,"assessment-demo");

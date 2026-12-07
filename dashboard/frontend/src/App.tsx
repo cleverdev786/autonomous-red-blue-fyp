@@ -3,6 +3,7 @@ import { BASE_PATH, blueRoute, primaryRoutes, resolveRoute } from "./routes";
 import { BlueWorkspace } from "./blue/BlueWorkspace";
 import { BlueEvidenceWorkspace } from "./blue/BlueEvidenceWorkspace";
 import { BlueSetupPreview } from "./blue/BlueSessionViews";
+import { RedAssessmentHistory } from "./blue/RedAssessmentHistory";
 import { OverviewPanel } from "./overview/OverviewPanel";
 import { Notice } from "./ui";
 import { MarsMark } from "./brand";
@@ -31,7 +32,6 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
   const navigation = useRef<HTMLElement>(null);
   const initialRoute = useRef(true);
   const view = route.view;
-  const navigationRoutes = blueFixture ? [...primaryRoutes, blueRoute] : primaryRoutes;
 
   function navigate(path: string) {
     if (path !== window.location.pathname) window.history.pushState(null, "", path);
@@ -142,7 +142,7 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
           </div>
           <div className="sidebar-workspace-label">WORKSPACE</div>
           <nav aria-label="Primary navigation" ref={navigation}>
-            {navigationRoutes.map(item => (
+            {primaryRoutes.map(item => (
               <SidebarLink key={item.path} item={item}
                 active={route.section === item.section} onNavigate={followLink} />
             ))}
@@ -176,6 +176,7 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
               ? <BlueEvidenceWorkspace key={route.path} sessionId={route.blueSessionId}
                 view={route.blueEvidence} groupId={route.blueGroupId} />
               : <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
+            : route.path === blueRoute.path ? <RedAssessmentHistory onNavigate={followLink} />
             : <Notice title="Blue fixture console unavailable">
               This console has no Blue fixture store enabled.
             </Notice>)}

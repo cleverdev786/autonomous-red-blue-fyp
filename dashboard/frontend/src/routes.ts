@@ -26,6 +26,7 @@ const blueSessionRoute = new RegExp(`^${blueRoute.path}/sessions/(${UUID})(?:/(m
 export const primaryRoutes: Route[] = [
   { path: `${BASE_PATH}/`, title: "Overview", section: "Overview", view: "Overview" },
   { path: `${BASE_PATH}/red-team`, title: "Red Team", section: "Red Team", view: "Red Team" },
+  blueRoute,
 ];
 
 export function resolveRoute(pathname: string): Route {
@@ -45,7 +46,6 @@ export function resolveRoute(pathname: string): Route {
     return { ...blueRoute, path: canonical, title, blueSessionId, blueEvidence, blueGroupId };
   }
   if (canonical === blueSetupPath) return { ...blueRoute, path: canonical, title: "Fixture setup preview", blueSetup: true };
-  if (canonical === blueRoute.path) return blueRoute;
   return primaryRoutes.find((route) => route.path === canonical) ?? {
     path: canonical, title: "Page not found", section: null, view: null, notFound: true,
   };

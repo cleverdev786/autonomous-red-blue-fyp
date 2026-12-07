@@ -11,6 +11,8 @@ assert.doesNotMatch(overview(false),/Preview integrated setup/);
 assert.match(overview(true),/href="\/dashboard\/blue-team\/setup"[^>]*>Preview integrated setup/);
 assert.match(overview(true),/Checking Blue fixture sessions/);
 assert.match(overview(false),/Review Red assessments/);
+assert.match(overview(false), /href="\/dashboard\/blue-team"[^>]*>Open Blue Team/);
+assert.doesNotMatch(overview(true), /Browse completed Red assessments/);
 assert.doesNotMatch(overview(false),/Synthetic Red assessment/);
 assert.match(overview(true),/Synthetic Red assessment/);
 const id = "3d16019c-45f1-40ac-8e22-ed805c465d61";
