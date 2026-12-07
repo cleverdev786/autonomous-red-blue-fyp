@@ -10,8 +10,14 @@ WORKDIR /workspace
 RUN groupadd --gid 10001 fyp \
     && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin fyp
 
-COPY pyproject.toml README.md ./
 COPY requirements/isolated-py313-linux-amd64.lock ./requirements/
+
+# Keep the hash-locked dependency layer independent of application source edits.
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
+        --index-url https://pypi.org/simple \
+        -r requirements/isolated-py313-linux-amd64.lock
+
+COPY pyproject.toml README.md ./
 COPY agents ./agents
 COPY orchestrator ./orchestrator
 COPY schemas ./schemas
@@ -22,12 +28,7 @@ COPY security_tests ./security_tests
 COPY verification ./verification
 COPY config ./config
 
-# Dependency installation occurs while building the trusted image.
-# Runtime security-test containers are isolated by Compose networking.
-RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
-        --index-url https://pypi.org/simple \
-        -r requirements/isolated-py313-linux-amd64.lock \
-    && python -m pip install --no-cache-dir --no-deps --no-build-isolation . \
+RUN python -m pip install --no-cache-dir --no-deps --no-build-isolation . \
     && mkdir -p /runtime \
     && chown -R 10001:10001 /runtime
 

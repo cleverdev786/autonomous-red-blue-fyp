@@ -67,6 +67,15 @@ def test_verified_source_pins_and_allowlist_are_consistent(fixture):
     assert result["locked_requirements_sha256"]
 
 
+def test_locked_dependency_layer_does_not_depend_on_application_sources():
+    dockerfile = (ROOT / FILES[1]).read_text()
+    lock_install = dockerfile.index("--require-hashes")
+    assert dockerfile.index("COPY " + FILES[2]) < lock_install
+    assert dockerfile.index("COPY pyproject.toml") > lock_install
+    assert dockerfile.index("COPY agents") > lock_install
+    assert "\nRUN python -m pip install --no-cache-dir --no-deps --no-build-isolation ." in dockerfile
+
+
 @pytest.mark.parametrize(("name", "old", "new"), [
     ("dummy_apps/vulnerable_store/Dockerfile", BASE, "sha256:" + "f" * 64),
     ("dummy_apps/vulnerable_store/Dockerfile", "--require-hashes", "--no-deps"),

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 import secrets
 import time
 
@@ -14,25 +12,31 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from dashboard.api.local_credentials import (
+    MAX_PASSWORD_LENGTH,
+    MAX_USERNAME_LENGTH,
+    hash_password,
+    load_login,
+)
+
 COOKIE = "mars_session"
 SESSION_SECONDS = 12 * 60 * 60
-MAX_USERNAME_LENGTH = 100
 
 
 class LoginCommand(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=1, max_length=MAX_USERNAME_LENGTH)
-    password: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
 class LocalSessions:
     def __init__(self) -> None:
-        self.tokens: dict[str, tuple[float, str]] = {}
+        self.tokens: dict[str, tuple[float, str, bytes | None]] = {}
 
-    def create(self, operator: str) -> str:
+    def create(self, operator: str, revision: bytes | None = None) -> str:
         token = secrets.token_urlsafe(32)
-        self.tokens[token] = (time.monotonic() + SESSION_SECONDS, operator)
+        self.tokens[token] = (time.monotonic() + SESSION_SECONDS, operator, revision)
         return token
 
     def operator(self, token: str | None) -> str | None:
@@ -41,10 +45,15 @@ class LocalSessions:
         record = self.tokens.get(token)
         if record is None:
             return None
-        expires, operator = record
+        expires, operator, revision = record
         if expires <= time.monotonic():
             self.tokens.pop(token, None)
             return None
+        if revision is not None:
+            current = load_login()
+            if current is None or current[1] != revision:
+                self.tokens.pop(token, None)
+                return None
         return operator
 
     def remove(self, token: str | None) -> None:
@@ -121,13 +130,14 @@ def install_local_auth(
     async def login(command: LoginCommand, request: Request) -> JSONResponse:
         if not approved_origin(request):
             return JSONResponse({"error": "Login unavailable."}, status_code=403)
-        operator = authenticate(command)
-        if operator is None:
+        authenticated = authenticate(command)
+        if authenticated is None:
             return JSONResponse({"error": "Invalid username or password."}, status_code=401)
+        operator, revision = authenticated
         response = JSONResponse(profile(operator))
         response.set_cookie(
             COOKIE,
-            sessions.create(operator),
+            sessions.create(operator, revision),
             max_age=SESSION_SECONDS,
             httponly=True,
             samesite="strict",
@@ -147,27 +157,19 @@ def install_local_auth(
     app.include_router(router)
 
 
-def authenticate(command: LoginCommand) -> str | None:
-    operator = os.getenv("MARS_LOGIN_USERNAME", "")
-    salt = os.getenv("MARS_LOGIN_PASSWORD_SALT", "")
-    digest = os.getenv("MARS_LOGIN_PASSWORD_HASH", "")
-    if (
-        not operator.strip()
-        or not operator.isprintable()
-        or len(operator) > MAX_USERNAME_LENGTH
-        or not salt.strip()
-        or len(digest) != 128
-    ):
+def authenticate(command: LoginCommand) -> tuple[str, bytes | None] | None:
+    configured = load_login()
+    if configured is None:
         return None
-
+    verifier, revision = configured
     try:
-        expected = bytes.fromhex(digest)
-        if len(expected) != 64:
-            return None
-        actual = hashlib.scrypt(command.password.encode(), salt=salt.encode(), n=2**14, r=8, p=1)
-        same_operator = secrets.compare_digest(command.username.encode(), operator.encode())
+        actual = hash_password(command.password, verifier.salt)
+        same_operator = secrets.compare_digest(
+            command.username.encode(), verifier.username.encode()
+        )
     except ValueError:
         return None
-    if same_operator and secrets.compare_digest(actual, expected):
-        return operator
+    same_password = secrets.compare_digest(actual, bytes.fromhex(verifier.digest))
+    if same_operator and same_password:
+        return verifier.username, revision
     return None

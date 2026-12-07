@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dashboard.api import local_auth
+from dashboard.api import local_auth, local_credentials
 from dashboard.api.console import create_console_app
 from services.blue.sessions import BlueFixtureSessions
 from tests.http_support import request
@@ -72,7 +72,7 @@ def test_invalid_configuration_denies_login_before_hashing(
     def unexpected_hash(*args, **kwargs):
         pytest.fail("Invalid configuration reached the password verifier")
 
-    monkeypatch.setattr(local_auth.hashlib, "scrypt", unexpected_hash)
+    monkeypatch.setattr(local_credentials.hashlib, "scrypt", unexpected_hash)
     app = create_console_app(red_state_db=tmp_path / "red.db")
     assert request(app, "GET", "/api/health").json() == {"status": "ok"}
     response = request(app, "POST", "/api/auth/login", json=credentials, headers=ORIGIN)
@@ -197,3 +197,115 @@ def test_login_rejects_foreign_origin(tmp_path, credentials):
         headers={"Origin": "https://foreign.example"},
     )
     assert response.status_code == 403
+
+
+def test_persistent_setup_and_reset_rotate_existing_sessions(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    for key in ("MARS_LOGIN_USERNAME", "MARS_LOGIN_PASSWORD_SALT", "MARS_LOGIN_PASSWORD_HASH"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "test-operator")
+    old_password, new_password = "disposable-old-password", "disposable-new-password"
+    passwords = iter([old_password, old_password, new_password, new_password])
+    monkeypatch.setattr(local_credentials.getpass, "getpass", lambda _: next(passwords))
+    assert local_credentials.main(["setup"]) == 0
+    path = tmp_path / "config/mars/.env.mars-credentials.json"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    first_verifier = path.read_bytes()
+    assert old_password.encode() not in first_verifier
+
+    app = create_console_app(red_state_db=tmp_path / "red.db")
+    login_path = "/api/auth/login"
+    login = {"username": "test-operator", "password": old_password}
+    issued = request(app, "POST", login_path, json=login, headers=ORIGIN)
+    assert issued.status_code == 200
+    cookie = {"Cookie": f"mars_session={issued.cookies['mars_session']}"}
+    assert request(app, "GET", PROTECTED, headers=cookie).status_code == 200
+
+    assert local_credentials.main(["reset-password"]) == 0
+    assert request(app, "GET", PROTECTED, headers=cookie).status_code == 401
+    assert request(app, "GET", "/api/auth/session", headers=cookie).status_code == 401
+    assert request(app, "POST", login_path, json=login, headers=ORIGIN).status_code == 401
+    restarted = create_console_app(red_state_db=tmp_path / "red.db")
+    assert (
+        request(
+            restarted, "POST", login_path, json={**login, "password": new_password}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    assert path.read_bytes() != first_verifier and new_password.encode() not in path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "unsafe", ["mode", "symlink", "directory-symlink", "partial-env", "malformed"]
+)
+def test_stored_login_fails_closed_on_unsafe_or_partial_configuration(
+    tmp_path, monkeypatch, unsafe
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for key in ("MARS_LOGIN_USERNAME", "MARS_LOGIN_PASSWORD_SALT", "MARS_LOGIN_PASSWORD_HASH"):
+        monkeypatch.delenv(key, raising=False)
+    root = tmp_path / "mars"
+    root.mkdir(mode=0o700)
+    path = root / ".env.mars-credentials.json"
+    salt = "inert-salt"
+    password = "disposable-operator-password"
+    verifier = local_credentials.LoginVerifier(
+        "operator",
+        salt,
+        local_credentials.hash_password(password, salt).hex(),
+    ).encode()
+    path.write_bytes(verifier)
+    path.chmod(0o600)
+    if unsafe == "mode":
+        path.chmod(0o644)
+    elif unsafe == "symlink":
+        target = path.rename(root / "target")
+        path.symlink_to(target)
+    elif unsafe == "directory-symlink":
+        target = root.rename(tmp_path / "target")
+        root.symlink_to(target, target_is_directory=True)
+    elif unsafe == "partial-env":
+        monkeypatch.setenv("MARS_LOGIN_USERNAME", "operator")
+    else:
+        path.write_text("invalid JSON", encoding="utf-8")
+
+    def unexpected_hash(*args, **kwargs):
+        pytest.fail("Unsafe configuration reached scrypt")
+
+    monkeypatch.setattr(local_credentials.hashlib, "scrypt", unexpected_hash)
+    app = create_console_app(red_state_db=tmp_path / "red.db")
+    assert request(app, "GET", "/api/health").json() == {"status": "ok"}
+    assert (
+        request(
+            app,
+            "POST",
+            "/api/auth/login",
+            headers=ORIGIN,
+            json={"username": "operator", "password": password},
+        ).status_code
+        == 401
+    )
+    original = path.read_bytes()
+    assert local_credentials.main(["reset-password"]) == 1
+    assert path.read_bytes() == original
+
+
+def test_failed_credential_reset_preserves_verifier_and_cleans_staging(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for key in ("MARS_LOGIN_USERNAME", "MARS_LOGIN_PASSWORD_SALT", "MARS_LOGIN_PASSWORD_HASH"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "operator")
+    monkeypatch.setattr(local_credentials.getpass, "getpass", lambda _: "inert-operator-password")
+    assert local_credentials.main(["setup"]) == 0
+    path = tmp_path / "mars/.env.mars-credentials.json"
+    original = path.read_bytes()
+    assert local_credentials.main(["setup"]) == 1
+
+    def interrupted(*args, **kwargs):
+        raise OSError("inert simulated replace failure")
+
+    monkeypatch.setattr(local_credentials.os, "replace", interrupted)
+    assert local_credentials.main(["reset-password"]) == 1
+    assert path.read_bytes() == original
+    assert tuple(path.parent.iterdir()) == (path,)

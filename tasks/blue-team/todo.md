@@ -1472,6 +1472,16 @@ s04_sandbox=(bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / /
 git diff --check
 ```
 
+##### Launcher and persistent sign-in follow-up (2026-12-07)
+
+The [launcher](../../launch-mars.sh) reuses the existing local lab image without a build or pull, builds when the image is missing, and accepts `--rebuild` to refresh the lab image after source or pin changes. A failed image lookup stops startup. The [Dockerfile](../../dummy_apps/vulnerable_store/Dockerfile) installs hash-locked wheels in a separate cacheable layer before copying source. Compose configuration, dependency pins, build-context exclusions and operational admission remain in force.
+
+The [operator guide](../../docs/OPERATOR_CONSOLE.md#local-sign-in-configuration) documents terminal setup and reset. The [credential store](../../dashboard/api/local_credentials.py) uses an owner-private directory, bounded no-follow reads and an atomic verifier replacement. Reset preserves the operator identity and invalidates file-backed cookies on their next use. The explicit environment override remains all-or-nothing. Inert tests cover unsafe modes and symlinks, invalid and partial configuration, an interrupted reset, cookie invalidation and preserved authentication. An isolated PTY exercised the real launcher commands and confirmed that neither password was echoed or stored. Compose validation used a masked daemon socket. The launcher build decisions used an inert Docker substitute.
+
+**Verification on `720ca1e`.** The first S01 regression exposed a session-helper compatibility break in Red fixture callers. Restoring the existing one-argument call form preserved file-backed invalidation on the real login path. The final focused selection passed 162 tests across launcher, auth, Red/Blue API, startup and static build/isolation checks. The S01 offline regression passed 877 tests with five live opt-in skips and 16 deselections. Base, isolated and ZAP overlay Compose configuration checks, Bash syntax, Ruff and `git diff --check` passed. Independent Standards and Spec review found no remaining scoped blocker. No image was built or started, and no live verification ran.
+
+**Owner confirmation (2026-12-07).** The owner reported successful manual credential setup and dashboard sign-in.
+
 #### S05 — P2 Consistent command decoding
 
 - **Audit finding.** The [Blue command parser](../../dashboard/api/blue_operator.py) rejected duplicate JSON members. The [Red parser](../../dashboard/api/red_operator.py) accepted them. S01 supplied the required offline verification boundary. This item supports Red command validation and B60 browser-to-API denials.

@@ -8,13 +8,30 @@ if [[ -x "$ROOT/.venv/bin/python" ]]; then
 else
     PYTHON="$(command -v python3)"
 fi
+export PYTHONDONTWRITEBYTECODE=1
+if (( $# > 1 )); then
+    echo "Usage: $0 [--rebuild|--setup-credentials|--reset-password]" >&2
+    exit 2
+fi
+case "${1:-}" in
+    --setup-credentials) exec "$PYTHON" -m dashboard.api.local_credentials setup ;;
+    --reset-password) exec "$PYTHON" -m dashboard.api.local_credentials reset-password ;;
+    --help) echo "Usage: $0 [--rebuild|--setup-credentials|--reset-password]"; exit 0 ;;
+    ''|--rebuild) ;;
+    *) echo "Unknown option. Run $0 --help." >&2; exit 2 ;;
+esac
+if ! "$PYTHON" -m dashboard.api.local_credentials check; then
+    if [[ ! -t 2 ]] && command -v zenity >/dev/null 2>&1; then
+        zenity --error --text="Configure MARS sign-in from a terminal with ./launch-mars.sh --setup-credentials. See docs/OPERATOR_CONSOLE.md." || true
+    fi
+    exit 1
+fi
 if ! "$PYTHON" -c 'import fastapi,uvicorn,sqlalchemy,pydantic' >/dev/null 2>&1; then
     if command -v zenity >/dev/null 2>&1; then
         zenity --error --text="MARS needs the project's Python dependencies. Follow docs/OPERATOR_CONSOLE.md." || true
     fi
     exit 1
 fi
-export PYTHONDONTWRITEBYTECODE=1
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sentinel-fyp"
 PID_FILE="$STATE/operator.pid"
 mars_ready() {
@@ -32,7 +49,17 @@ if ! command -v docker >/dev/null 2>&1; then
     echo "Docker is required to start the complete MARS development stack." >&2
     exit 1
 fi
-if ! docker compose -f "$ROOT/compose.yaml" up -d --build --wait; then
+build_options=(--build)
+if [[ "${1:-}" != "--rebuild" ]]; then
+    if ! local_image="$(docker image ls --quiet fyp-red-blue-lab:local)"; then
+        echo "MARS could not check for the local lab image." >&2
+        exit 1
+    fi
+    if [[ -n "$local_image" ]]; then
+        build_options=(--no-build --pull never)
+    fi
+fi
+if ! docker compose -f "$ROOT/compose.yaml" up -d "${build_options[@]}" --wait; then
     echo "MARS Docker lab could not be started; review docker compose ps." >&2
     exit 1
 fi
