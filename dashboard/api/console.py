@@ -13,9 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from dashboard.api.blue_monitoring import register_blue_monitoring
 from dashboard.api.blue_operator import register_blue_fixture_operator
 from dashboard.api.local_auth import install_local_auth
 from dashboard.api.red_operator import register_red_operator
+from services.blue.retained_monitoring import monitoring_db
 from services.blue.sessions import BlueFixtureSessions
 from services.red_runtime import RedRuntime
 from services.target_registry import TargetRegistry
@@ -62,11 +64,14 @@ def create_console_app(
     *, red_state_db: str | Path | None = None, require_login: bool = True,
     blue_fixture_sessions: BlueFixtureSessions | None = None,
     blue_fixture_example_session_id: UUID | None = None,
+    blue_monitoring_db: Path | None = None,
 ) -> FastAPI:
     if blue_fixture_sessions is not None and (red_state_db is not None or not require_login):
         raise ValueError("The Blue fixture console requires login and excludes Red state.")
     if blue_fixture_example_session_id is not None and blue_fixture_sessions is None:
         raise ValueError("The Overview example requires the Blue fixture console.")
+    if blue_monitoring_db is not None and (blue_fixture_sessions is not None or not require_login):
+        raise ValueError("Retained Blue monitoring requires the authenticated normal console.")
     project_root = Path(__file__).resolve().parents[2]
     red_db = Path(red_state_db) if red_state_db is not None else (
         Path.home() / ".local/state/mars/red_assessments.sqlite3"
@@ -118,6 +123,10 @@ def create_console_app(
         ))
     else:
         assert registry is not None
+        if require_login:
+            app.include_router(register_blue_monitoring(
+                blue_monitoring_db or monitoring_db(red_db.parent), allowed_origins=ALLOWED_ORIGINS,
+            ))
         app.include_router(register_red_operator(
             state_db=red_db, allowed_origins=ALLOWED_ORIGINS, registry=registry,
         ))

@@ -28,7 +28,7 @@ class BlueObservation(BaseModel):
     schema_version: Literal["1.0"] = "1.0"
     observation_id: UUID
     session_id: UUID
-    source: Literal["fixture-application"] = "fixture-application"
+    source: Literal["fixture-application", "application-stdout"] = "fixture-application"
     collector: Literal["docker-stdout"] = "docker-stdout"
     origin: Literal["application", "server", "unknown"]
     runtime_id: str

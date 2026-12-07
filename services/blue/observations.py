@@ -71,6 +71,20 @@ def load_ingestion(db: sqlite3.Connection, session_id: str) -> tuple[IngestionSt
     return state, key
 
 
+def project_stdout(record: StdoutRecord, key: bytes, *, allow_server: bool):
+    normalized = normalize_stdout(record.payload, key)
+    if normalized is None or (normalized[0] == "server" and not allow_server):
+        return None
+    origin, fields, event_key = normalized
+    if event_key is None:
+        # A line can recur legitimately at a different daemon timestamp.
+        dedup_input = f"stdout:{record.fingerprint}"
+    else:
+        # An emitter-supplied ID alone cannot suppress a conflicting observation.
+        dedup_input = f"event:{event_key}:{fields.model_dump_json()}"
+    return origin, fields, digest(key, dedup_input.encode(), "sha256").hex()
+
+
 def retain_batch(
     db: sqlite3.Connection,
     binding: sqlite3.Row,
@@ -85,21 +99,14 @@ def retain_batch(
     total = Counter(counts.model_dump())
     for record in records:
         try:
-            normalized = normalize_stdout(record.payload, key)
+            normalized = project_stdout(record, key, allow_server=allow_server)
         except MalformedObservation:
             total["malformed"] += 1
             continue
-        if normalized is None or (normalized[0] == "server" and not allow_server):
+        if normalized is None:
             total["dropped"] += 1
             continue
         origin, fields, event_key = normalized
-        if event_key is None:
-            # A server line can recur legitimately at a different daemon timestamp.
-            dedup_input = f"stdout:{record.fingerprint}"
-        else:
-            # An emitter-supplied ID alone cannot suppress a conflicting observation.
-            dedup_input = f"event:{event_key}:{fields.model_dump_json()}"
-        event_key = digest(key, dedup_input.encode(), "sha256").hex()
         if db.execute(
             "SELECT 1 FROM lab_observations WHERE session_id = ? AND event_key = ?",
             (session_id, event_key),

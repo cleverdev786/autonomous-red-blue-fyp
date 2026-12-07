@@ -3,7 +3,8 @@ export const BASE_PATH = "/dashboard";
 export type Section = "Overview" | "Red Team" | "Blue Team";
 export type Route = { path: string; title: string; section: Section | null;
   view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string; blueSetup?: boolean;
-  blueEvidence?: "monitoring" | "investigations" | "results"; blueGroupId?: string };
+  blueEvidence?: "monitoring" | "investigations" | "results"; blueGroupId?: string;
+  retainedMonitoring?: boolean; captureId?: string; captureGroupId?: string };
 
 export const assessmentPath = (id: string) => `${BASE_PATH}/red-team/assessments/${encodeURIComponent(id)}`;
 export const blueRoute: Route = {
@@ -17,11 +18,16 @@ export const isFixtureReviewAnchor = (hash: string) =>
   /^#blue-(?:verification-report|fixture-diff|gate-outcomes|attempt-history|patch-line-\d+)$/.test(hash);
 export const blueInvestigationsPath = (id: string, groupId?: string) =>
   `${blueSessionPath(id)}/investigations${groupId ? `/${encodeURIComponent(groupId)}` : ""}`;
+const monitoringPath = `${blueRoute.path}/monitoring`;
+export const retainedMonitoringPath = (captureId?: string, groupId?: string) =>
+  `${monitoringPath}${captureId ? `/${encodeURIComponent(captureId)}` : ""}${groupId ? `/investigations/${encodeURIComponent(groupId)}` : ""}`;
 const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const fixtureIdPattern = new RegExp(`^${UUID}$`, "i");
 export const isFixtureId = (value: unknown): value is string =>
   typeof value === "string" && fixtureIdPattern.test(value);
 const blueSessionRoute = new RegExp(`^${blueRoute.path}/sessions/(${UUID})(?:/(monitoring|results)|/(investigations)(?:/(${UUID}))?)?$`, "i");
+
+const retainedRoute = new RegExp(`^${monitoringPath}(?:/(${UUID})(?:/investigations/(${UUID}))?)?$`, "i");
 
 export const primaryRoutes: Route[] = [
   { path: `${BASE_PATH}/`, title: "Overview", section: "Overview", view: "Overview" },
@@ -36,6 +42,12 @@ export function resolveRoute(pathname: string): Route {
   const workspace = canonical.match(/^\/dashboard\/red-team\/assessments\/([A-Za-z0-9_-]{1,200})$/);
   if (workspace) return { path: canonical, title: "Assessment workspace",
     section: "Red Team", view: "Red Team", assessmentId: workspace[1] };
+  const retained = canonical.match(retainedRoute);
+  if (retained) {
+    const [, captureId, captureGroupId] = retained;
+    return { ...blueRoute, path: canonical, retainedMonitoring: true, captureId, captureGroupId,
+      title: captureGroupId ? "Investigation" : captureId ? "Passive capture" : "Passive monitoring" };
+  }
   const blue = canonical.match(blueSessionRoute);
   if (blue) {
     const [, blueSessionId, surface, investigations, blueGroupId] = blue;

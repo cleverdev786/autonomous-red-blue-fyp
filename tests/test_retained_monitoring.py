@@ -1,0 +1,291 @@
+import sqlite3
+import sys
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dashboard.api.console import create_console_app
+from dashboard.api.local_credentials import hash_password
+from infrastructure.blue.monitoring_source import LOG_TAIL, SourceUnavailable, StdoutRecord
+from scripts import blue_passive_monitor as cli
+from services.blue.retained_monitoring import (
+    MonitoringDenied,
+    MonitoringUnavailable,
+    RetainedMonitoring,
+)
+from services.blue.sessions import BlueFixtureSessions
+
+START = datetime(2026, 12, 7, 8, tzinfo=UTC)
+RUNTIME = "a" * 64
+ORIGIN = "http://127.0.0.1:8090"
+PASSWORD = "disposable-monitoring-password"
+
+
+class InertSource:
+    def __init__(self, lines=()):
+        self.lines = lines
+        self.reads = 0
+        self.identities = 0
+        self.unregistered = False
+        self.unavailable = False
+        self.on_read = lambda: None
+
+    def identity(self, runtime, session):
+        self.identities += 1
+        if self.unregistered or runtime != RUNTIME:
+            raise SourceUnavailable
+        return START.isoformat()
+
+    def records(self, runtime, session, started, since, require_active):
+        require_active()
+        self.reads += 1
+        self.on_read()
+        if self.unavailable:
+            raise SourceUnavailable
+        return self.lines
+
+
+@pytest.fixture
+def monitoring(tmp_path):
+    now = [START]
+    ticks = [("boot", 1000)]
+    path = tmp_path / "blue-monitoring" / "captures.sqlite3"
+    store = RetainedMonitoring(path, clock=lambda: now[0], boot_clock=lambda: ticks[0])
+    return store, path, now, ticks
+
+
+def line(second, payload):
+    return StdoutRecord(f"2026-12-07T08:00:{second:02}.000000000Z", payload)
+
+
+def test_host_capture_reopens_in_normal_console_and_only_its_owner_can_read(
+    monitoring, monkeypatch, tmp_path
+):
+    store, path, now, _ = monitoring
+    session = uuid4()
+    source = InertSource(
+        (
+            line(0, b"outside"),
+            line(
+                2,
+                b'{"component":"vulnerable-store","schema_version":"1.0",'
+                b'"event_type":"http_request","route_name":"health","status_code":503,'
+                b'"event_id":"event-a","body":"private-payload"}',
+            ),
+            line(
+                3,
+                b'{"component":"vulnerable-store","schema_version":"1.0",'
+                b'"event_type":"http_request","route_name":"health","status_code":503,'
+                b'"event_id":"event-a"}',
+            ),
+            line(4, b'{"component":'),
+        )
+    )
+    store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    now[0] += timedelta(seconds=5)
+    store.capture("alice", session, source)
+    store.capture("alice", session, source)
+    assert source.reads == 1
+
+    app = create_console_app(red_state_db=tmp_path / "red.sqlite3", blue_monitoring_db=path)
+    uri = f"/api/blue/monitoring/captures/{session}"
+    before = path.read_bytes()
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", "disposable")
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", hash_password(PASSWORD, "disposable").hex())
+    for owner in ("mallory", "alice"):
+        monkeypatch.setenv("MARS_LOGIN_USERNAME", owner)
+        client = TestClient(app)
+        assert client.get(uri).status_code == 401
+        assert (
+            client.post(
+                "/api/auth/login",
+                headers={"origin": ORIGIN},
+                json={"username": owner, "password": PASSWORD},
+            ).status_code
+            == 200
+        )
+        listed = client.get("/api/blue/monitoring/captures")
+        assert listed.status_code == 200
+        result = client.get(uri)
+        if owner == "mallory":
+            assert listed.json() == {"items": []}
+            assert result.status_code == 404
+            continue
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        assert client.post(uri).status_code == 405
+        assert client.get(uri, headers={"origin": "http://example.test"}).status_code == 403
+        assert listed.json()["items"][0]["session_id"] == str(session)
+        capture = result.json()
+        assert capture["counts"]["accepted"] == 1
+        assert capture["counts"]["duplicates"] == 1
+        assert capture["counts"]["malformed"] == 1
+        assert capture["counts"]["dropped"] == 0
+        (group,) = capture["groups"]
+        assert group["classification"] == "suspicious"
+        assert group["verification"] == "unconfirmed"
+        assert "private-payload" not in result.text
+        assert "event-a" not in result.text
+    assert b"private-payload" not in before
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("reason", ["missing", "wrong_owner", "expired", "revoked", "reboot"])
+def test_capture_denies_before_source_access(monitoring, reason):
+    store, _, now, ticks = monitoring
+    session = uuid4()
+    source = InertSource()
+    if reason != "missing":
+        store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    if reason == "expired":
+        ticks[0] = ("boot", 300_000_001_001)
+    if reason == "revoked":
+        store.revoke("alice", session)
+    if reason == "reboot":
+        ticks[0] = ("another-boot", 1000)
+    now[0] += timedelta(seconds=5)
+    with pytest.raises(MonitoringDenied):
+        store.capture("mallory" if reason == "wrong_owner" else "alice", session, source)
+    assert source.identities == source.reads == 0
+    assert store.list_recent("alice") == []
+
+
+def test_wrong_runtime_is_denied_and_failed_reads_show_missing_coverage(monitoring):
+    store, _, now, _ = monitoring
+    session = uuid4()
+    source = InertSource()
+    store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    now[0] += timedelta(seconds=5)
+    source.unregistered = True
+    with pytest.raises(MonitoringDenied):
+        store.capture("alice", session, source)
+    assert source.reads == 0
+    source.unregistered = False
+    source.unavailable = True
+    store.capture("alice", session, source)
+    capture = store.read("alice", session)
+    assert capture.status == "unavailable"
+    assert capture.counts is None
+
+
+def test_expiry_during_read_rolls_back_the_capture(monitoring):
+    store, _, now, _ = monitoring
+    session = uuid4()
+    store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    now[0] += timedelta(seconds=5)
+    source = InertSource()
+    source.on_read = lambda: now.__setitem__(0, START + timedelta(minutes=6))
+    with pytest.raises(MonitoringDenied):
+        store.capture("alice", session, source)
+    assert store.list_recent("alice") == []
+
+
+def test_full_tail_is_degraded_with_unknown_counts(monitoring):
+    store, _, now, _ = monitoring
+    session = uuid4()
+    # Saturation means Docker may already have omitted records from this window.
+    source = InertSource(tuple(line(1, str(index).encode()) for index in range(LOG_TAIL)))
+    store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    now[0] += timedelta(seconds=5)
+    report = store.capture("alice", session, source)
+    assert report.status == "degraded"
+    assert report.coverage_reason == "continuity_unknown"
+    assert report.counts is None
+    assert report.observations == report.groups == ()
+
+
+def test_default_store_empty_and_fixture_routes_isolated(tmp_path, monkeypatch):
+    path = tmp_path / "blue-monitoring" / "captures.sqlite3"
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "alice")
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", "disposable")
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", hash_password(PASSWORD, "disposable").hex())
+    uri = "/api/blue/monitoring/captures"
+    for app, status in (
+        (create_console_app(red_state_db=tmp_path / "red.db"), 200),
+        (create_console_app(blue_fixture_sessions=BlueFixtureSessions()), 404),
+    ):
+        client = TestClient(app)
+        assert (
+            client.post(
+                "/api/auth/login",
+                headers={"origin": ORIGIN},
+                json={"username": "alice", "password": PASSWORD},
+            ).status_code
+            == 200
+        )
+        result = client.get(uri)
+        assert result.status_code == status
+        if status == 200:
+            assert result.json() == {"items": []}
+    assert not path.parent.exists()
+    assert TestClient(create_console_app(require_login=False)).get(uri).status_code == 404
+
+
+def test_foreign_database_is_rejected_without_writes(monitoring):
+    store, path, _, _ = monitoring
+    path.parent.mkdir(mode=0o700)
+    path.touch(mode=0o600)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE foreign_state (value TEXT)")
+    before = path.read_bytes()
+    with pytest.raises(MonitoringUnavailable):
+        store.list_recent("alice")
+    with pytest.raises(MonitoringUnavailable):
+        store.authorize("alice", uuid4(), RUNTIME, START + timedelta(minutes=5))
+    assert path.read_bytes() == before
+
+
+def test_host_authorization_requires_configured_operator_password(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "alice")
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_SALT", "disposable")
+    monkeypatch.setenv("MARS_LOGIN_PASSWORD_HASH", hash_password(PASSWORD, "disposable").hex())
+    monkeypatch.setattr(cli.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "blue_passive_monitor",
+            "--session",
+            str(uuid4()),
+            "authorize",
+            "--runtime",
+            RUNTIME,
+            "--minutes",
+            "2",
+            "--confirm-owner-approval",
+        ],
+    )
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "wrong-password")
+    with pytest.raises(SystemExit) as denied:
+        cli.main()
+    assert denied.value.code == 1
+    assert not (tmp_path / ".local").exists()
+    monkeypatch.setattr("getpass.getpass", lambda prompt: PASSWORD)
+    cli.main()
+    assert (tmp_path / ".local/state/mars/blue-monitoring/captures.sqlite3").is_file()
+
+
+@pytest.mark.parametrize("replacement", [" ", ""])
+def test_reads_reject_modified_retained_report(monitoring, replacement):
+    store, path, now, _ = monitoring
+    session = uuid4()
+    store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
+    now[0] += timedelta(seconds=5)
+    source = InertSource()
+    store.capture("alice", session, source)
+    with closing(sqlite3.connect(path)) as db, db:
+        # JSON whitespace survives schema validation. A blank report must not enable recapture.
+        report = db.execute("SELECT report FROM captures").fetchone()[0]
+        db.execute("UPDATE captures SET report = ?", (report + replacement if replacement else "",))
+    before = path.read_bytes()
+    with pytest.raises(MonitoringUnavailable):
+        store.read("alice", session)
+    with pytest.raises(MonitoringUnavailable):
+        store.list_recent("alice")
+    with pytest.raises(MonitoringUnavailable):
+        store.capture("alice", session, source)
+    assert source.reads == 1
+    assert path.read_bytes() == before

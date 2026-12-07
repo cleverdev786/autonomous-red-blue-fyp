@@ -28,4 +28,11 @@ assert.equal(resolveRoute(resultsPath).blueSessionId, fixtureId);
 assert.equal(resolveRoute(`${resultsPath}/${groupId}`).notFound, true);
 for(const path of ["/dashboard/red-team/assessments/bad%2Fid","/dashboard/assessments","/dashboard/findings","/dashboard/remediation","/dashboard/reports","/dashboard/reports/audit","/dashboard/system","/dashboard/blue-team/sessions/bad%2Fid","/api/health"])
   assert.equal(resolveRoute(path).notFound,true,path);
-console.log("Overview/Red routes and assessment deep links: PASS");
+const {retainedMonitoringPath} = loaded.exports;
+assert.equal(resolveRoute(retainedMonitoringPath()).retainedMonitoring, true);
+assert.equal(resolveRoute(retainedMonitoringPath(fixtureId)).captureId, fixtureId);
+const retainedInvestigation = resolveRoute(retainedMonitoringPath(fixtureId, groupId));
+assert.equal(retainedInvestigation.captureGroupId, groupId);
+assert.equal(retainedInvestigation.blueEvidence, undefined);
+assert.equal(resolveRoute(retainedMonitoringPath(fixtureId, "invalid")).notFound, true);
+console.log("Console routes and retained monitoring deep links: PASS");
