@@ -2,7 +2,7 @@
 
 Task status is recorded below. No implementation permission implied. Use [plan.md](plan.md) for commands, approvals and checkpoint rules; [requirements.md](requirements.md) maps every accepted decision. Paths are proposed and must be reconciled with actual checkout. Each task is a bounded focused slice (target S/M, roughly 1–5 source files; split if larger). Tests first for behavior; include denial/edge case, record commands/results/skips. Explicit authorization for each task and separately for live tests, installs, destructive operations and Git development commits. Do not start next task automatically. At every checkpoint, verify completed slices and review before proceeding.
 
-**Current checkpoint (2026-12-06).** See the [post-B63 audit](#post-b63-audit-checkpoint) and [stabilization checklist](#stabilization-checklist).
+**Current checkpoint (2026-12-07).** See the [post-G8 roadmap checkpoint](#post-g8-roadmap-checkpoint), [post-B63 audit](#post-b63-audit-checkpoint) and [stabilization checklist](#stabilization-checklist).
 
 
 ## Phase 0 — Qualification
@@ -645,7 +645,7 @@ The owner approved independent source verification combined with externally obse
 
 **Reuse and gaps.** Reuse the B14 baseline revalidation and protected confirmation binder, B16 candidate staging and generated-file digests, and the B18 checked read-only export and runtime isolation pattern. The B05 trusted HTTP transport pattern informs collection. Its fixed functional oracle is for G9. The existing generated binding template tests call shape with simple synthetic values and does not define a discriminating HTTP case. The pending work fits a bounded behavioral template and a small researcher-run launcher and comparator using those seams, plus the already required protected confirmation observation producer. The current implementation supplies neither a qualified behavioral case nor an operational producer. No new service, database, driver hook or observability layer is required by this protocol.
 
-**Status.** No discriminating behavioral case has been qualified on the pinned Store setup. B18 and G8 remain open. Offline fixtures satisfy zero candidate gates.
+**Status (2026-12-07).** The owner accepted the [offline feasibility finding](#post-g8-roadmap-checkpoint) and parked B18/G8. Both remain open. Offline fixtures satisfy zero candidate gates.
 
 ### B19 — Independent verification report slice
 - [ ] **Complete**
@@ -1097,6 +1097,8 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Remaining acceptance.** The owner accepted the B50 fixture slice on 2026-12-05. B50 stays open for B40, real integrated and Red-linked setup, and operational read models and acceptance. Preset fixture results confer zero G1–G12 credit.
 
+**Fixture Overview follow-up (2026-12-07).** The [read-only Red-to-Blue example](#post-g8-roadmap-checkpoint) links one synthetic assessment to its explicitly paired Blue fixture session. The example grants no operational workflow authority.
+
 ### B51 — Monitoring and investigation workspace
 - [ ] **Complete**
 
@@ -1329,6 +1331,8 @@ The owner accepted the B61 fixture slice on 2026-12-05.
 
 **Remaining acceptance.** Full B63 remains open pending full B55, B62, separately authorized Red live compatibility, and browser acceptance of the operational workflows and states once available. The synthetic Red history overlap remains open. B62 stays deferred and this slice grants no operational execution authority.
 
+**Fixture browser follow-up (2026-12-07).** See the [Overview navigation evidence](#post-g8-roadmap-checkpoint) for the authenticated paired route and its unavailable states.
+
 > Checkpoint after B63: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
 ## Post-B63 audit checkpoint
@@ -1343,7 +1347,7 @@ The owner accepted the consolidated read-only audit as a planning checkpoint on 
 | Fixture demo | The core sequence reached [B63](#b63--application-regression-and-ui-acceptance). The record contains 792 offline passes, five live skips, 12 deselections, 11 frontend checks and the production build. Blue browser checks used authenticated, persisted fixture state. The [app factory](../../dashboard/api/console.py) keeps fixture Blue and normal Red in separate console modes. Fixture reports remain ineligible for approval, auto-acceptance and commit. |
 | Operational blockers | [B18/G8](#g8-measurement-protocol--first-store-sqlalchemy-case) still needs genuine protected confirmation and the approved independent source and defect-specific behavioral evidence. The binding code exists, and the [protected observation reader](../../services/blue/baseline_records.py) has no producer. B19 still requires the protected exact-candidate report with G1–G12, separate G6/G7 evidence, and all eight G9 legitimate checks. Full B34/B35 retain B26 as a prerequisite. Full B55/B60/B61/B63 remain open, B62 stays deferred, and B70–B73 retain their prerequisites. |
 
-The audit scope includes the six stabilization items below. Keep the B18 infrastructure freeze, the existing [G8 measurement protocol](#g8-measurement-protocol--first-store-sqlalchemy-case), and the [104 accepted decisions](requirements.md). Preserve the earlier driver-binding work as historical qualification evidence. Major UI/UX redesign and [R10](../post-blue-improvements.md) remain deferred until functional integration. Required UI wiring and acceptance remain part of B50–B55 and B63.
+The audit scope includes the six stabilization items below. The [post-G8 roadmap checkpoint](#post-g8-roadmap-checkpoint) records the later offline producer and owner disposition. Keep the B18 infrastructure freeze, the existing [G8 measurement protocol](#g8-measurement-protocol--first-store-sqlalchemy-case), and the [104 accepted decisions](requirements.md). Preserve the earlier driver-binding work as historical qualification evidence. Major UI/UX redesign and [R10](../post-blue-improvements.md) remain deferred until functional integration. Required UI wiring and acceptance remain part of B50–B55 and B63.
 
 ### Stabilization checklist
 
@@ -1528,6 +1532,20 @@ git diff --check
 - **Regression evidence.** The [inert two-owner case](../../tests/test_blue_fixture_queue.py) failed before the correction at the reopened lease check. It now verifies that the holder's grant remains active while its lease stays expired across rollback and reopening. Completion and redelivery are denied, and the competing job stays queued without lease metadata. The previous [B61 owner-observation](#b61--recovery-and-reliability-fault-suite) and S06 competing-grant cases still pass.
 - **Results.** The S06 focused command above passed **100 tests**. The [S01 offline regression selection](#s01--p1-offline-verification-boundary) with no parent opt-ins passed **844 tests**, with **5 live skips** and the same **16 deselections**. Ruff lint and formatting passed for `services/blue/queue.py`, `services/blue/sessions.py` and `tests/test_blue_fixture_queue.py`. Both Sol High review axes and `git diff --check` found no remaining blocker in the correction. The existing fixture evidence limits and operational gates remain open.
 
+
+## Post-G8 roadmap checkpoint
+
+**Owner decision (2026-12-07).** Accept the offline feasibility finding on `afed0ee` and park B18/G8. The approved Store case has no qualified benign behavioral comparison or protected external HTTP path under current admission. The B14/B15 [offline producer](#b14b15-follow-up--protected-confirmation-provenance) persists supplied protected provenance. Operational collection and genuine confirmation remain open. Preserve the approved G8 protocol and B18 infrastructure freeze. The owner must explicitly reopen B18/G8 before further work on either.
+
+**Fixture integration slice (2026-12-07, owner-authorized on `afed0ee`).** The [authenticated fixture Overview](../../dashboard/frontend/src/blue/BlueSessionViews.tsx) shows one synthetic Red assessment. The [fixture app factory](../../dashboard/api/console.py) accepts an explicit demo session ID when the fixture store is supplied. The existing sessions GET exposes that ID only after checking the signed-in operator's ownership. The Overview shows an unavailable state for missing and foreign sessions. The link reuses the saved Blue session and preset report, including when the paired session is outside recent history. The fixture and normal consoles retain their separate app modes, API routers and stores. Navigation creates no handoff, authorization, workflow, or job.
+
+**Review criteria for that slice.** Verify authenticated Overview-to-session navigation, keyboard use, back and refresh, and the absent and wrong-owner cases. After sign-in, the navigation path issues only reads and leaves the fixture store unchanged. Verify that the fixture app does not mount operational Red APIs, and that normal Red startup and navigation retain their existing behavior. Confirm `fixture_pass` earns zero gate credit, unavailable operational measurements show N/A, and approval, auto-acceptance and commit remain denied in both fixture modes. Record the result as fixture navigation evidence under B50/B63. Full B34, B40, B50 and B63 retain their acceptance criteria.
+
+**Fixture verification.** The initial [API regression](../../tests/test_blue_fixture_sessions.py) and [markup check](../../dashboard/frontend/check-overview.cjs) failed before implementation. A second failing regression caught the new pair lookup recording expiry for an older session outside the history window. The final ownership lookup reads the exact scoped row without observing expiry. The isolated fixture API, authentication, normal startup and route selection passed 57 tests, including the existing denial cases for both fixture modes. The [S01 offline selection](#s01--p1-offline-verification-boundary) with B07 tooling passed 866 tests, with five live opt-in skips and the same 16 deselections. All 11 frontend checks, the production build, Ruff lint and `git diff --check` passed.
+
+**Browser evidence and limits.** Edge DevTools exercised the production build on two disposable loopback fixture apps in a private network namespace with `/run` masked. Keyboard activation reached the exact paired session. Back and reload preserved the navigation and preset report, `fixture_pass` and N/A. An absent pair and a different authenticated owner both saw an unavailable state. The tested navigation after authentication issued only GETs, contacted no Red APIs and left the disposable SQLite data byte-for-byte unchanged. Overview content had no axe violations in light and dark at 320, 768, 1024 and 1440 CSS pixels. A full-page scan found an existing mobile shell landmark warning at 320 and 768 pixels outside the Overview. Standards and Spec review verified the fixture boundary and noted that existing S06 session status reads can still persist a newly observed expiry. The byte comparison used stable scopes and the new pair lookup does not add an expiry write. This slice grants zero candidate gate credit.
+
+**Next checkpoint.** Review the one fixture path before considering any additional fixture handoff eligibility or workflow-state preview under the existing [fixture sequencing decision](#fixture-backed-demo-sequencing). Each needs separate authorization. The operational sequence stays B18/G8 → B19 → B20–B26 → full B34/B35 → B40–B46, then the dependent product, release and evaluation work. B19 retains the protected exact-candidate report, separate G6/G7 evidence, and all eight G9 checks. B62 remains deferred, and full B63 and B70–B73 retain their prerequisites. S03 remains a separate Red recovery dependency at its documented boundaries. Preserve all G1–G12 gates and Q103 approval for any retained Red behavior change.
 
 ## Phase 8 — Evaluation
 

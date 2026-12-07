@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -47,7 +48,7 @@ def fixture_console(monkeypatch, fixture_store):
 
     with ExitStack() as clients:
 
-        def make_client(*, reopen=False):
+        def make_client(*, reopen=False, example_session_id=None):
             store = (
                 clients.enter_context(
                     BlueFixtureSessions.reopen(sessions.database_path, clock=lambda: now[0])
@@ -55,7 +56,9 @@ def fixture_console(monkeypatch, fixture_store):
                 if reopen
                 else sessions
             )
-            return ASGIClient(create_console_app(blue_fixture_sessions=store))
+            return ASGIClient(create_console_app(
+                blue_fixture_sessions=store, blue_fixture_example_session_id=example_session_id,
+            ))
 
         payload = {
             "request_id": "request-1",
@@ -88,6 +91,63 @@ def test_authorized_fixture_session_survives_app_recreation(fixture_console):
     replay = restarted.post(SESSIONS, json=payload, headers=login(restarted))
     assert replay.status_code == 200
     assert replay.json() == session
+
+
+def test_overview_exposes_only_the_explicit_owned_fixture_pair(
+    fixture_console, fixture_store, monkeypatch
+):
+    make_client, login, payload, _ = fixture_console
+    store, _ = fixture_store
+    original = make_client()
+    headers = login(original)
+    paired = original.post(SESSIONS, json=payload, headers=headers).json()["session_id"]
+    newer = original.post(
+        SESSIONS, json={**payload, "request_id": "newer-unpaired"}, headers=headers
+    ).json()["session_id"]
+    baseline = store.database_path.read_bytes()
+
+    linked = make_client(reopen=True, example_session_id=UUID(paired))
+    assert linked.get(SESSIONS).status_code == 401
+    owner = login(linked)
+    page = linked.get(SESSIONS, headers=owner).json()
+    assert [item["session"]["session_id"] for item in page["items"]] == [newer, paired]
+    assert page["example_session_id"] == paired
+    report = linked.get(f"{SESSIONS}/{paired}/verification-report", headers=owner).json()
+    assert report["fixture_only"] is True and report["eligible"] is False
+    assert linked.get("/api/red/operator/csrf", headers=owner).status_code == 404
+
+    absent = make_client(example_session_id=uuid4())
+    assert absent.get(SESSIONS, headers=login(absent)).json()["example_session_id"] is None
+    monkeypatch.setenv("MARS_LOGIN_USERNAME", "other-operator")
+    other = login(linked, "other-operator")
+    assert linked.get(SESSIONS, headers=other).json() == {"items": [], "example_session_id": None}
+    assert linked.get(f"{SESSIONS}/{paired}", headers=other).status_code == 404
+    assert store.database_path.read_bytes() == baseline
+
+
+def test_overview_pair_lookup_does_not_observe_expiry_outside_recent_history(
+    fixture_console, fixture_store
+):
+    make_client, login, payload, now = fixture_console
+    store, _ = fixture_store
+    original = make_client()
+    headers = login(original)
+    paired = original.post(SESSIONS, headers=headers, json={
+        **payload, "scope": {**payload["scope"], "expires_at": (now[0] + timedelta(minutes=5)).isoformat()},
+    }).json()["session_id"]
+    for index in range(25):
+        assert original.post(SESSIONS, headers=headers, json={
+            **payload, "request_id": f"unpaired-{index}",
+        }).status_code == 201
+
+    now[0] += timedelta(minutes=6)
+    baseline = store.database_path.read_bytes()
+    linked = make_client(example_session_id=UUID(paired))
+    page = linked.get(SESSIONS, headers=login(linked)).json()
+    assert len(page["items"]) == 25
+    assert paired not in {item["session"]["session_id"] for item in page["items"]}
+    assert page["example_session_id"] == paired
+    assert store.database_path.read_bytes() == baseline
 
 
 def test_b26_rejection_retains_the_demo_attempt_and_stops(fixture_console):

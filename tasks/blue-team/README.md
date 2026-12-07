@@ -1,6 +1,6 @@
 # MARS Blue Team — planning handoff
 
-**Status:** [Phase 0 signed off](qualification-results.md#final-signoff) on 2026-12-03. B10–B13 are complete under the [offline foundation exception](todo.md#offline-foundation-sequencing-exception). B14–B17 and B30–B33 are complete within their recorded scopes. B18, G8 and B19 remain open. See the [approved fixture-backed demo sequence](todo.md#fixture-backed-demo-sequencing) for the interim milestone and the limits of the B19 authorization. The 104 confirmed decisions remain the Blue Team baseline. The historical planning reference is `audit/improve-code` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`. Recheck the active checkout before work.
+**Status:** [Phase 0 signed off](qualification-results.md#final-signoff) on 2026-12-03. B10–B13 are complete under the [offline foundation exception](todo.md#offline-foundation-sequencing-exception). B14–B17 and B30–B33 are complete within their recorded scopes. The owner parked B18/G8 and B19 remains blocked on B18. See the [current roadmap checkpoint and verified fixture integration](todo.md#post-g8-roadmap-checkpoint) and the [approved fixture-backed demo sequence](todo.md#fixture-backed-demo-sequencing). The 104 confirmed decisions remain the Blue Team baseline. The historical planning reference is `audit/improve-code` at `5d9c5d46f2e72070bdaf0f3ec716d0135fd2895f`. Recheck the active checkout before work.
 
 ## Start here
 1. [requirements.md](requirements.md) — authority for Q1–Q104 and acceptance scope.

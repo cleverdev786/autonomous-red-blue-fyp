@@ -5,11 +5,22 @@ const { renderToStaticMarkup } = require("react-dom/server");
 
 const mod = {exports: compile("src/overview/RedOverview.tsx")};
 const { OverviewPanel } = compile("src/overview/OverviewPanel.tsx");
+const { FixtureOverviewExample } = compile("src/blue/BlueSessionViews.tsx");
 const overview = blueFixture => renderToStaticMarkup(React.createElement(OverviewPanel,{blueFixture}));
 assert.doesNotMatch(overview(false),/Preview integrated setup/);
 assert.match(overview(true),/href="\/dashboard\/blue-team\/setup"[^>]*>Preview integrated setup/);
 assert.match(overview(true),/Checking Blue fixture sessions/);
 assert.match(overview(false),/Review Red assessments/);
+assert.doesNotMatch(overview(false),/Synthetic Red assessment/);
+assert.match(overview(true),/Synthetic Red assessment/);
+const id = "3d16019c-45f1-40ac-8e22-ed805c465d61";
+const example = (sessionId, loading = false) => renderToStaticMarkup(
+  React.createElement(FixtureOverviewExample, { sessionId, loading }),
+);
+assert.match(example(id), new RegExp(`href="/dashboard/blue-team/sessions/${id}"`));
+assert.match(example(null), /Paired Blue fixture session unavailable/);
+assert.doesNotMatch(example(null), /href|button|form/);
+assert.match(example(null, true), /Checking paired Blue fixture session/);
 
 const render = state => renderToStaticMarkup(React.createElement(mod.exports.RedOverviewView,{state,onRetry(){}}));
 assert.match(render({kind:"loading"}),/Checking Red assessment data/);

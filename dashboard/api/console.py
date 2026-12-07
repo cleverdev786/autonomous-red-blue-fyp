@@ -4,6 +4,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,9 +61,12 @@ class ReactRouteFiles(StaticFiles):
 def create_console_app(
     *, red_state_db: str | Path | None = None, require_login: bool = True,
     blue_fixture_sessions: BlueFixtureSessions | None = None,
+    blue_fixture_example_session_id: UUID | None = None,
 ) -> FastAPI:
     if blue_fixture_sessions is not None and (red_state_db is not None or not require_login):
         raise ValueError("The Blue fixture console requires login and excludes Red state.")
+    if blue_fixture_example_session_id is not None and blue_fixture_sessions is None:
+        raise ValueError("The Overview example requires the Blue fixture console.")
     project_root = Path(__file__).resolve().parents[2]
     red_db = Path(red_state_db) if red_state_db is not None else (
         Path.home() / ".local/state/mars/red_assessments.sqlite3"
@@ -110,6 +114,7 @@ def create_console_app(
     if blue_fixture_sessions is not None:
         app.include_router(register_blue_fixture_operator(
             blue_fixture_sessions, allowed_origins=ALLOWED_ORIGINS,
+            example_session_id=blue_fixture_example_session_id,
         ))
     else:
         assert registry is not None

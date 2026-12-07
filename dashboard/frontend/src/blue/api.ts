@@ -86,10 +86,13 @@ function fixtureStatus(value: unknown): FixtureStatus {
   return view as FixtureStatus;
 }
 
-export async function listFixtureSessions(signal?: AbortSignal): Promise<FixtureStatus[]> {
-  const page = await requestJson<{ items: unknown[] }>(SESSIONS, { signal });
-  if (!Array.isArray(page?.items)) return schemaError();
-  return page.items.map(fixtureStatus);
+export async function listFixtureSessions(signal?: AbortSignal) {
+  const page = await requestJson<{ items: unknown[]; example_session_id?: string | null }>(SESSIONS, { signal });
+  const exampleSessionId = page?.example_session_id ?? null;
+  if (!Array.isArray(page?.items) || (exampleSessionId !== null && !isFixtureId(exampleSessionId))) {
+    return schemaError();
+  }
+  return { records: page.items.map(fixtureStatus), exampleSessionId };
 }
 
 export async function readFixtureSession(id: string, signal?: AbortSignal): Promise<FixtureStatus> {

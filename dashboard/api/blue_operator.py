@@ -58,6 +58,7 @@ def register_blue_fixture_operator(
     sessions: BlueFixtureSessions,
     *,
     allowed_origins: frozenset[str],
+    example_session_id: UUID | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/blue")
     csrf_token = secrets.token_urlsafe(32)
@@ -79,11 +80,18 @@ def register_blue_fixture_operator(
     def list_sessions(request: Request) -> JSONResponse:
         if not read_origin_allowed(request):
             return error(403, "invalid_origin")
+        operator = request.state.local_operator
         try:
-            records = sessions.list_recent(request.state.local_operator)
+            records = sessions.list_recent(operator)
+            page: dict[str, object] = {"items": [record.model_dump(mode="json") for record in records]}
+            if example_session_id is not None:
+                page["example_session_id"] = (
+                    str(example_session_id) if sessions.owns_session(operator, example_session_id)
+                    else None
+                )
         except (sqlite3.Error, ValidationError):
             return error(503, "fixture_store_unavailable")
-        return response({"items": [record.model_dump(mode="json") for record in records]})
+        return response(page)
 
     @router.get("/sessions/{session_id}")
     def read_session(request: Request, session_id: UUID) -> JSONResponse:

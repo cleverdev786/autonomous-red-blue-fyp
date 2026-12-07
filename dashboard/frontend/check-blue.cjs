@@ -160,7 +160,13 @@ global.fetch = async (url, options) => {
 };
 
 async function check() {
-  assert.deepEqual(await listFixtureSessions(), [view]);
+  assert.deepEqual(await listFixtureSessions(), { records: [view], exampleSessionId: null });
+  const fetchBeforeExampleRead = global.fetch;
+  global.fetch = async () => Response.json({ items: [], example_session_id: sessionId });
+  assert.deepEqual(await listFixtureSessions(), { records: [], exampleSessionId: sessionId });
+  global.fetch = async () => Response.json({ items: [], example_session_id: "../red-team" });
+  await assert.rejects(listFixtureSessions(), /invalid session/);
+  global.fetch = fetchBeforeExampleRead;
   assert.deepEqual(await readFixtureSession(sessionId), view);
   assert.deepEqual(await readFixtureVerificationReport(sessionId), report);
   const retainedReview = { ...report, review: { can_reject: false, rejection }, attempt_history: attemptHistory };

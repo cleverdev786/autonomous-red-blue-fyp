@@ -27,7 +27,7 @@ export function canRetainFixtureRead(error: unknown) {
 type SessionRead =
   | { kind: "loading" }
   | { kind: "error"; detail: string }
-  | { kind: "ready"; records: FixtureStatus[]; checkedAt: string; refreshError?: string };
+  | { kind: "ready"; records: FixtureStatus[]; exampleSessionId: string | null; checkedAt: string; refreshError?: string };
 
 export function useFixtureSessionRead(sessionId?: string) {
   const [state, setState] = useState<SessionRead>({ kind: "loading" });
@@ -36,10 +36,10 @@ export function useFixtureSessionRead(sessionId?: string) {
   useEffect(() => {
     const controller = new AbortController();
     const load = sessionId
-      ? readFixtureSession(sessionId, controller.signal).then(record => [record])
+      ? readFixtureSession(sessionId, controller.signal).then(record => ({ records: [record], exampleSessionId: null }))
       : listFixtureSessions(controller.signal);
-    void load.then(records => {
-      if (!controller.signal.aborted) setState({ kind: "ready", records, checkedAt: new Date().toISOString() });
+    void load.then(page => {
+      if (!controller.signal.aborted) setState({ kind: "ready", ...page, checkedAt: new Date().toISOString() });
     }).catch(error => {
       if (controller.signal.aborted) return;
       const detail = fixtureErrorMessage(error);
@@ -71,22 +71,36 @@ export function FixtureTime({ value, utc = false }: { value: string; utc?: boole
 
 export function BlueOverview() {
   const { state, refresh } = useFixtureSessionRead();
-  return <article className="team-card" aria-labelledby="blue-entry-title" aria-busy={state.kind === "loading"}>
-    <span className="eyebrow">Isolated fixture console</span>
-    <h2 id="blue-entry-title">Blue Team</h2>
-    <p>Inspect saved fixture sessions and review the sample verification report.</p>
-    {state.kind === "loading" && <LoadingState label="Checking Blue fixture sessions…" />}
-    {state.kind === "error" && <>
-      <Notice title="Fixture history unavailable" tone="danger">{state.detail}</Notice>
-      <Button variant="outline" onClick={refresh}>Retry Blue data</Button>
-    </>}
-    {state.kind === "ready" && <p role="status">{state.records.length
-      ? `${authorizedSummary(state.records)} in the latest ${state.records.length} records.`
-      : "No saved fixture sessions."}</p>}
-    <div className="blue-fixture-actions">
-      <Button asChild><a href={blueRoute.path}>Open Blue Team</a></Button>
-      <Button asChild variant="outline"><a href={blueSetupPath}>Preview integrated setup</a></Button>
-    </div>
+  return <div className="grid gap-6">
+    <FixtureOverviewExample loading={state.kind === "loading"}
+      sessionId={state.kind === "ready" && !state.refreshError ? state.exampleSessionId : null} />
+    <article className="team-card" aria-labelledby="blue-entry-title" aria-busy={state.kind === "loading"}>
+      <span className="eyebrow">Isolated fixture console</span>
+      <h2 id="blue-entry-title">Blue Team</h2>
+      <p>Inspect saved fixture sessions and review the sample verification report.</p>
+      {state.kind === "loading" && <LoadingState label="Checking Blue fixture sessions…" />}
+      {state.kind === "error" && <>
+        <Notice title="Fixture history unavailable" tone="danger">{state.detail}</Notice>
+        <Button variant="outline" onClick={refresh}>Retry Blue data</Button>
+      </>}
+      {state.kind === "ready" && <p role="status">{state.records.length
+        ? `${authorizedSummary(state.records)} in the latest ${state.records.length} records.`
+        : "No saved fixture sessions."}</p>}
+      <div className="blue-fixture-actions">
+        <Button asChild><a href={blueRoute.path}>Open Blue Team</a></Button>
+        <Button asChild variant="outline"><a href={blueSetupPath}>Preview integrated setup</a></Button>
+      </div>
+    </article>
+  </div>;
+}
+
+export function FixtureOverviewExample({ sessionId, loading }: { sessionId: string | null; loading: boolean }) {
+  return <article className="team-card" aria-labelledby="fixture-example-title">
+    <h2 id="fixture-example-title">Synthetic Red assessment</h2>
+    <p>Completed fixture assessment for the demo Store. Its paired Blue session shows a sample review.</p>
+    {loading ? <LoadingState label="Checking paired Blue fixture session…" />
+      : sessionId ? <Button asChild><a href={blueSessionPath(sessionId)}>Open paired Blue fixture session</a></Button>
+      : <p role="status">Paired Blue fixture session unavailable.</p>}
   </article>;
 }
 

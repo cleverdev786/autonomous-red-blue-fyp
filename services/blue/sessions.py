@@ -457,6 +457,15 @@ class BlueFixtureSessions:
             db.execute("BEGIN IMMEDIATE")
             return self._status(db, self._session_row(db, operator, session_id), self._clock())
 
+    def owns_session(self, operator: str, session_id: UUID) -> bool:
+        """Resolve a navigation link without observing a new scope expiry."""
+        with self._connect() as db:
+            try:
+                self._session_row(db, operator, session_id)
+            except BlueFixtureDenied:
+                return False
+            return True
+
     def list_recent(self, operator: str) -> list[BlueFixtureSessionStatus]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
