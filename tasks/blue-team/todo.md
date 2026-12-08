@@ -787,7 +787,11 @@ All 11 frontend checks, the production build, Ruff lint and formatting for chang
 
 **Likely areas:** agents/blue strategy/analysis, tests.
 
-**Evidence:** pending.
+**Owner-authorized sequencing exception (2026-12-08).** Bring forward one offline B24 strategy qualification while B18/G8 stays parked. This exception covers a source-only applicability check and diff preview. B23 remains a dependency for full B24 acceptance. Operational candidate admission and G1–G12 retain their existing requirements.
+
+**Offline strategy.** [HTML paragraph text encoding](../../infrastructure/blue/html_text_encoding.py) reuses the bounded Blue AST parser, `SourceSite`, and LibCST. It matches one isolated, undecorated renderer whose single annotated string input occupies the entire text of a static HTML paragraph in one f-string. The caller must independently establish ordinary raw string input, use of the output as an HTML fragment in body context, and resolution of the standard-library `html` module. The preview binds the strategy version, rationale, source site and digest to one deterministic diff. Larger, invalid, already encoded, ambiguous and unsupported contexts require manual review. The callable leaves source bytes untouched and has no operational callers.
+
+**Verification.** The [focused strategy tests](../../tests/test_blue_html_text_encoding.py) first failed on the missing preview. Two inert source variations produced repeatable diffs that applied exactly to disposable files. Ordinary text, quotes, ampersands and non-ASCII characters matched independently specified output. Negative coverage includes stale source, unsupported contexts, existing encoding and ambiguous bindings. The Sol Medium strategy review identified invalid code accepted by AST parsing alone and an import self-shadowing case. The final strategy checks compilability without execution and declines self-shadowing paths. The S01 isolated run with the provisioned B07 LibCST passed 106 tests across the new strategy, source analysis and scoped draft regressions. Three existing SQL behavioral checks were deselected. Ruff lint, formatting and `git diff --check` passed. This work earns zero G1–G12 credit.
 
 ### B25 — Third remediation family
 - [ ] **Complete**

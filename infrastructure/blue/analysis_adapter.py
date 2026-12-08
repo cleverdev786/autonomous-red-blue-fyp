@@ -200,6 +200,16 @@ def _route_site(
     return RouteMatch()
 
 
+def parse_source(blob: SourceBlob) -> ast.Module:
+    """Parse a bounded source blob without importing or executing it."""
+    if len(blob.content) > _MAX_FILE_BYTES:
+        raise SourceUnscannable()
+    try:
+        return ast.parse(blob.content, filename=blob.path)
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise SourceUnscannable() from exc
+
+
 def scan_routes(
     blobs: tuple[SourceBlob, ...], routes: set[tuple[str, str]]
 ) -> dict[tuple[str, str], list[RouteMatch]]:
@@ -207,12 +217,7 @@ def scan_routes(
     matches: dict[tuple[str, str], list[RouteMatch]] = {route: [] for route in routes}
     modules = {}
     for blob in blobs:
-        if len(blob.content) > _MAX_FILE_BYTES:
-            raise SourceUnscannable()
-        try:
-            module = ast.parse(blob.content, filename=blob.path)
-        except (SyntaxError, ValueError, RecursionError) as exc:
-            raise SourceUnscannable() from exc
+        module = parse_source(blob)
         nodes = tuple(ast.walk(module))
         bindings = Counter(bound for node in nodes for bound in _names_bound(node))
         modules[blob.path] = ParsedModule(blob, module, bindings)
