@@ -642,118 +642,95 @@ class RedAssessmentQueue:
             ).fetchone()
         return row is not None and row["cancellation_requested_at"] is not None
 
-    def recover_job(
+    def _terminalize_interrupted_execution(
         self,
-        *,
-        job_id: str,
-        status: str,
-        stage_status: StageState,
+        db: sqlite3.Connection,
+        job: QueueJobDTO,
+        operation: OperationDTO,
         recovered_at: datetime,
     ) -> QueueJobDTO:
-        """Resolve one abandoned lease without ever redispatching its work."""
-        TypeAdapter(Identifier).validate_python(job_id)
-        self._aware(recovered_at, "recovery timestamp")
-        if status not in {"completed", "failed", "cancelled"}:
-            raise QueueDenied("invalid recovery status")
-        with self.store._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = db.execute(
-                "SELECT * FROM red_queue_jobs WHERE job_id=?", (job_id,),
-            ).fetchone()
-            if row is None or row["status"] != "running":
-                raise QueueDenied("recovery requires an abandoned running lease")
-            job = self._job(row)
-            if recovered_at < job.claimed_at:
-                raise QueueDenied("recovery cannot precede claim")
-            if status == "cancelled" and job.cancellation_id is None:
-                raise QueueDenied("cancelled recovery requires a cancellation request")
-            stage_row = db.execute(
-                """SELECT payload FROM red_stages
-                   WHERE assessment_id=? AND stage=?""",
-                (job.work.scope.assessment_id, job.work.stage),
-            ).fetchone()
-            if stage_row is not None:
-                stage = StageDTO.model_validate_json(stage_row["payload"])
-                if stage.status == StageState.RUNNING:
-                    require_stage_transition(stage.status, stage_status)
-                    recovered = stage.model_copy(update={"status": stage_status})
-                    db.execute(
-                        """UPDATE red_stages SET payload=?
-                           WHERE assessment_id=? AND stage=?""",
-                        (
-                            recovered.model_dump_json(),
-                            job.work.scope.assessment_id,
-                            job.work.stage,
-                        ),
+        """Finalize an execution inside the reconciler's validated lease transaction."""
+        scope = job.work.scope
+        cancelled = job.cancellation_id is not None
+        stage_row = db.execute(
+            "SELECT payload FROM red_stages WHERE assessment_id=? AND stage=?",
+            (scope.assessment_id, job.work.stage),
+        ).fetchone()
+        if stage_row is not None:
+            stage = StageDTO.model_validate_json(stage_row["payload"])
+            if stage.status in {StageState.READY, StageState.QUEUED, StageState.RUNNING}:
+                stage_status = (
+                    StageState.CANCELLED
+                    if cancelled
+                    else (
+                        StageState.FAILED
+                        if stage.status == StageState.RUNNING
+                        else StageState.BLOCKED
                     )
-                    event_id = "event-" + sha256(
-                        f"recover:{job.job_id}:{stage_status.value}".encode()
-                    ).hexdigest()[:24]
-                    self._append_stage_event(
-                        db, job.work.scope, event_id, job.work.stage,
-                        stage.status, stage_status, recovered_at,
-                    )
-            db.execute(
-                """UPDATE red_queue_jobs SET status=?,finished_at=?
-                   WHERE job_id=?""",
-                (status, recovered_at.isoformat(), job_id),
-            )
-            if isinstance(job.work, ExecutionWork):
-                operation_row = db.execute(
-                    """SELECT payload FROM red_operations
-                       WHERE assessment_id=? AND operation_id=?""",
-                    (job.work.scope.assessment_id, job.work.operation_id),
-                ).fetchone()
-                if operation_row is not None:
-                    operation = OperationDTO.model_validate_json(
-                        operation_row["payload"]
-                    )
-                    operation_status = (
-                        "completed" if status == "completed"
-                        else "cancelled" if status == "cancelled" else "blocked"
-                    )
-                    updated_operation = operation.model_copy(
-                        update={"status": operation_status}
-                    )
-                    db.execute(
-                        """UPDATE red_operations SET payload=?
-                           WHERE assessment_id=? AND operation_id=?""",
-                        (
-                            updated_operation.model_dump_json(),
-                            job.work.scope.assessment_id,
-                            job.work.operation_id,
-                        ),
-                    )
-            remaining = db.execute(
-                """SELECT 1 FROM red_queue_jobs WHERE assessment_id=?
-                   AND status='running' LIMIT 1""",
-                (job.work.scope.assessment_id,),
-            ).fetchone()
-            cancellation = db.execute(
-                """SELECT 1 FROM red_queue_cancellations
-                   WHERE assessment_id=?""",
-                (job.work.scope.assessment_id,),
-            ).fetchone()
-            if remaining is None and cancellation is not None:
-                self._finalize_cancellation(db, job.work.scope, recovered_at)
-            elif remaining is None and status == "failed":
-                current, _ = self.store._load_assessment(
-                    db, job.work.scope.assessment_id
                 )
-                require_assessment_transition(current.status, AssessmentState.FAILED)
-                failed = AssessmentDTO.model_validate(current.model_copy(update={
-                    "status": AssessmentState.FAILED,
-                    "workflow_complete": True,
-                }))
+                if stage.scope != scope or stage.plan_version != operation.plan_version:
+                    raise QueueDenied("interrupted stage does not match the operation")
+                require_stage_transition(stage.status, stage_status)
+                recovered_stage = stage.model_copy(update={"status": stage_status})
                 db.execute(
-                    """UPDATE red_assessments SET assessment_json=?
-                       WHERE assessment_id=?""",
-                    (failed.model_dump_json(), job.work.scope.assessment_id),
+                    "UPDATE red_stages SET payload=? WHERE assessment_id=? AND stage=?",
+                    (recovered_stage.model_dump_json(), scope.assessment_id, job.work.stage),
                 )
-            recovered_row = db.execute(
-                "SELECT * FROM red_queue_jobs WHERE job_id=?", (job_id,),
-            ).fetchone()
-            return self._job(recovered_row)
+                event_id = (
+                    "event-"
+                    + sha256(f"recover:{job.job_id}:{job.lease_id}".encode()).hexdigest()[:24]
+                )
+                self._append_stage_event(
+                    db,
+                    scope,
+                    event_id,
+                    job.work.stage,
+                    stage.status,
+                    stage_status,
+                    recovered_at,
+                )
+
+        status = "cancelled" if cancelled else "failed"
+        updated = db.execute(
+            """UPDATE red_queue_jobs SET status=?, finished_at=?
+               WHERE job_id=? AND status='running' AND worker_id=? AND lease_id=?""",
+            (status, recovered_at.isoformat(), job.job_id, job.worker_id, job.lease_id),
+        )
+        if updated.rowcount != 1:
+            raise QueueDenied("recovery lost the interrupted lease")
+
+        updated_operation = operation.model_copy(
+            update={
+                "status": "cancelled" if cancelled else "blocked",
+            }
+        )
+        db.execute(
+            "UPDATE red_operations SET payload=? WHERE assessment_id=? AND operation_id=?",
+            (updated_operation.model_dump_json(), scope.assessment_id, operation.operation_id),
+        )
+        if cancelled:
+            self._cancel_active_stages(db, scope, job.cancellation_id, recovered_at)
+            self._finalize_cancellation(db, scope, recovered_at)
+        else:
+            current, _ = self.store._load_assessment(db, scope.assessment_id)
+            require_assessment_transition(current.status, AssessmentState.FAILED)
+            failed = AssessmentDTO.model_validate(
+                current.model_copy(
+                    update={
+                        "status": AssessmentState.FAILED,
+                        "workflow_complete": True,
+                    }
+                )
+            )
+            db.execute(
+                "UPDATE red_assessments SET assessment_json=? WHERE assessment_id=?",
+                (failed.model_dump_json(), scope.assessment_id),
+            )
+        row = db.execute(
+            "SELECT * FROM red_queue_jobs WHERE job_id=?",
+            (job.job_id,),
+        ).fetchone()
+        return self._job(row)
 
     def _cancel_active_stages(
         self,

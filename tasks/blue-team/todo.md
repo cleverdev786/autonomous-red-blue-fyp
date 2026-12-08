@@ -1509,6 +1509,13 @@ bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
 git diff --check
 ```
 
+**Offline terminal reconciliation slice (2026-12-08, owner-authorized on `02298c9`).**
+
+- [x] **Verified for one interrupted execution lease.** The [offline reconciler](../../services/red_assessment_recovery.py) requires a trusted quiescence check covering the exact owner and its external work. It rechecks the persisted lease under the write transaction. Active, stale and already finished leases produce no recovery writes. Recovery cannot precede the claim or an existing cancellation request.
+- **Evidence and atomicity.** One SQLite transaction records the inconclusive finding and terminal queue, operation, assessment and applicable stage changes. A stage still queued before worker entry becomes blocked. An intact, unambiguous receipt summary can be linked for attribution, including an execution receipt marked completed. Missing, altered, ambiguous, scanner or mismatched evidence remains unlinked. Earlier evidence is preserved byte-for-byte. Recovery writes no replacement receipt or evidence file.
+- **Verification.** The [Manual and Autonomous fixtures](../../tests/test_red_cancel_retry.py) cover restart after receipt persistence, interruption before evidence or stage entry, cancellation ordering, active and stale ownership, completion beating recovery, repeat recovery and a database failure after the finding insert. No work was dispatched or scheduled by recovery. Focused regression passed **72 tests**. The S01 offline selection above with provisioned B07 tooling passed **969 tests**, with **5 live opt-in skips** and **16 deselections**. Ruff lint, formatting of the changed ranges and `git diff --check` passed. One Sol High reviewer checked lease safety, evidence integrity and atomicity. The cancellation-time and terminal-operation guards were added during review, and the final review found no scoped blocker.
+- **Remaining S03 acceptance.** Production proof of abandonment and external quiescence, normal-startup integration, durable verification inputs and authorized operational restart evidence remain open. B18/G8 remains parked.
+
 #### S04 — P2 Shared operator authentication
 
 - **Audit finding.** [Local authentication](../../dashboard/api/local_auth.py) used checked-in fallback verifier settings when per-install configuration was missing or partial. S01 supplied the required offline verification boundary. This item supports Q60 and B60.

@@ -1,5 +1,6 @@
 """T24 prompt cancellation and no-blind-retry recovery tests."""
 
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
@@ -182,8 +183,27 @@ def test_targeted_zap_requests_stop_scan_after_cancellation():
     assert not any(route.endswith("/alerts/") for route, _params, _timeout in calls)
 
 
-def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp_path):
-    _, journal, tasks, workers = build_environment(tmp_path, mode="manual")
+@pytest.mark.parametrize("mode", ["manual", "autonomous"])
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "absent",
+        "intact",
+        "missing",
+        "tampered",
+        "conflicting",
+        "wrong-summary",
+        "scanner",
+        "cancelled",
+        "finished",
+        "before-stage",
+        "before-worker",
+    ],
+)
+def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(
+    tmp_path, mode, evidence
+):
+    _, journal, tasks, workers = build_environment(tmp_path, mode=mode)
     attempts = []
 
     def interrupt(task):
@@ -195,8 +215,11 @@ def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp
         workers={**workers, "execution": interrupt},
         clock=lambda: NOW,
     )
-    coordinator.run_manual(tasks[0])
-    coordinator.run_manual(tasks[1])
+    if mode == "manual":
+        coordinator.run_manual(tasks[0])
+        coordinator.run_manual(tasks[1])
+    else:
+        coordinator.run_autonomous(tasks[:2])
     recovery_operation = OperationDTO(
         scope=tasks[0].scope,
         operation_id="operation-recovery",
@@ -220,60 +243,194 @@ def test_restart_recovery_marks_unknown_execution_inconclusive_without_retry(tmp
         job_id="job-recovery",
         work=recovery_work,
         resource=QueueResourceDTO(
-            resource_class="docker", requests=2, runtime_seconds=30,
-            cpu_cores=0.5, memory_mb=512,
+            resource_class="docker",
+            requests=2,
+            runtime_seconds=30,
+            cpu_cores=0.5,
+            memory_mb=512,
         ),
         enqueued_at=NOW,
     )
     runner = RedQueuedStageRunner(queue=queue, coordinator=coordinator)
-    with pytest.raises(KeyboardInterrupt, match="process lost"):
-        runner.run_next(worker_id="worker-lost", claimed_at=NOW)
+    if evidence == "before-stage":
+        queue.claim_next(worker_id="worker-lost", claimed_at=NOW)
+    else:
+        persist_stage = journal.transition_stage
+
+        def interrupt_before_worker(stage, event):
+            if stage.status == "running":
+                raise KeyboardInterrupt("process lost")
+            persist_stage(stage, event)
+
+        with pytest.MonkeyPatch.context() as patch:
+            if evidence == "before-worker":
+                patch.setattr(journal, "transition_stage", interrupt_before_worker)
+            with pytest.raises(KeyboardInterrupt, match="process lost"):
+                runner.run_next(worker_id="worker-lost", claimed_at=NOW)
+
+    (lease,) = queue.list_jobs(scope)
+    if evidence in {"intact", "missing", "tampered", "conflicting", "wrong-summary", "scanner"}:
+        receipt = prior_receipts[0].model_copy(
+            update={
+                "receipt_id": "receipt-interrupted",
+                "operation_id": recovery_work.operation_id,
+                "evidence_id": "evidence-interrupted",
+            }
+        )
+        if evidence == "scanner":
+            receipt = receipt.model_copy(
+                update={"source": "zap", "observation_status": "suspected"}
+            )
+        summary = {
+            "operation_id": receipt.operation_id,
+            "test_id": receipt.test_id,
+            "status": "failed" if evidence == "wrong-summary" else receipt.status,
+        }
+        artifact = journal.add_receipt_with_evidence(receipt, data=summary)
+        path = journal.evidence_root / artifact.storage_ref
+        if evidence == "missing":
+            path.unlink()
+        elif evidence == "tampered":
+            path.write_bytes(b"changed")
+        elif evidence == "conflicting":
+            journal.add_receipt_with_evidence(
+                receipt.model_copy(
+                    update={
+                        "receipt_id": "receipt-conflict",
+                        "evidence_id": "evidence-conflict",
+                    }
+                ),
+                data=summary,
+            )
+    receipts_before = journal.list_receipts(scope)
+    evidence_before = {path: path.read_bytes() for path in journal.evidence_root.rglob("*.json")}
 
     restored_store = RedAssessmentStore(journal.store.path)
     restored_journal = RedEvidenceStore(restored_store, journal.evidence_root)
     restored_queue = RedAssessmentQueue(restored_store)
-    recovered = RedAssessmentRecovery(
-        queue=restored_queue, journal=restored_journal,
-    ).recover(
-        recovery_work.scope,
-        recovered_at=NOW + timedelta(minutes=1),
+    recovery = RedAssessmentRecovery(queue=restored_queue, journal=restored_journal)
+    recovery_time = NOW + timedelta(minutes=1)
+    db_before = restored_store.path.read_bytes()
+    assert (
+        recovery.recover(lease, prove_quiescent=lambda _: False, recovered_at=recovery_time) is None
     )
+    stale = lease.model_copy(update={"lease_id": "stale-lease"})
+    assert (
+        recovery.recover(
+            stale, prove_quiescent=lambda _: pytest.fail("stale lease"), recovered_at=recovery_time
+        )
+        is None
+    )
+    assert restored_queue.list_jobs(scope) == (lease,)
+    assert restored_journal.list_findings(scope) == prior_findings
+    assert restored_store.path.read_bytes() == db_before
 
-    assert recovered[0].status == "failed"
-    assert restored_queue.claim_next(
-        worker_id="worker-no-retry",
-        claimed_at=NOW + timedelta(minutes=2),
-    ) is None
-    receipts = [
-        item for item in restored_journal.list_receipts(recovery_work.scope)
-        if item.operation_id == recovery_work.operation_id
-    ]
-    assert len(receipts) == 1 and receipts[0].status == "failed"
-    findings = [
-        item for item in restored_journal.list_findings(recovery_work.scope)
-        if item.operation_id == recovery_work.operation_id
-    ]
-    assert len(findings) == 1 and findings[0].status == "inconclusive"
-    assert findings[0].evidence_receipt_ids == (receipts[0].receipt_id,)
-    snapshot, authorization = restored_store.load(
-        recovery_work.scope.assessment_id
+    if evidence == "finished":
+        finished = restored_queue.finish(
+            job_id=lease.job_id,
+            lease_id=lease.lease_id,
+            worker_id=lease.worker_id,
+            status="completed",
+            finished_at=recovery_time,
+        )
+        assert (
+            recovery.recover(
+                lease,
+                prove_quiescent=lambda _: pytest.fail("finished lease"),
+                recovered_at=recovery_time,
+            )
+            is None
+        )
+        assert restored_queue.list_jobs(scope) == (finished,)
+        assert restored_journal.list_findings(scope) == prior_findings
+        assert restored_journal.list_receipts(scope) == receipts_before
+        return
+
+    if evidence == "cancelled":
+        restored_queue.request_cancellation(
+            scope,
+            cancellation_id="cancel-interrupted",
+            requested_at=recovery_time + timedelta(seconds=1),
+        )
+        assert (
+            recovery.recover(
+                lease,
+                prove_quiescent=lambda _: pytest.fail("lease snapshot before cancellation"),
+                recovered_at=recovery_time,
+            )
+            is None
+        )
+        (lease,) = restored_queue.list_jobs(scope)
+        with pytest.raises(QueueDenied, match="recovery cannot precede cancellation"):
+            recovery.recover(
+                lease,
+                prove_quiescent=lambda _: pytest.fail("early recovery"),
+                recovered_at=recovery_time,
+            )
+        recovery_time = lease.cancellation_requested_at
+
+    if evidence == "absent":
+        with sqlite3.connect(restored_store.path) as db:
+            db.execute("""CREATE TRIGGER interrupt_recovery BEFORE UPDATE ON red_queue_jobs
+                          BEGIN SELECT RAISE(ABORT, 'recovery interrupted'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="recovery interrupted"):
+            recovery.recover(
+                lease, prove_quiescent=lambda job: job == lease, recovered_at=recovery_time
+            )
+        assert RedAssessmentQueue(RedAssessmentStore(restored_store.path)).list_jobs(scope) == (
+            lease,
+        )
+        assert restored_journal.list_findings(scope) == prior_findings
+        with sqlite3.connect(restored_store.path) as db:
+            db.execute("DROP TRIGGER interrupt_recovery")
+
+    recovered = recovery.recover(
+        lease, prove_quiescent=lambda job: job == lease, recovered_at=recovery_time
     )
+    terminal = "cancelled" if evidence == "cancelled" else "failed"
+    assert recovered.status == terminal
+    assert (
+        restored_queue.claim_next(
+            worker_id="worker-no-retry",
+            claimed_at=NOW + timedelta(minutes=2),
+        )
+        is None
+    )
+    findings = restored_journal.list_findings(scope)
+    assert findings[:-1] == prior_findings
+    assert len(findings) == len(prior_findings) + 1
+    assert findings[-1].status == "inconclusive"
+    assert findings[-1].evidence_receipt_ids == (
+        ("receipt-interrupted",) if evidence == "intact" else ()
+    )
+    snapshot, authorization = restored_store.load(scope.assessment_id)
     assert authorization.budget.max_retries == 0
-    assert snapshot.assessment.status == "failed"
+    assert snapshot.assessment.status == terminal
+    execution_stages = [stage.status for stage in snapshot.stages if stage.stage == "execution"]
+    if evidence == "before-stage":
+        assert execution_stages == []
+    else:
+        assert execution_stages == ["blocked" if evidence == "before-worker" else terminal]
     assert snapshot.plans[0].plan_version == "plan-t22"
 
-    before = restored_journal.list_receipts(scope), restored_journal.list_findings(scope)
-    assert before[0] == (*prior_receipts, *receipts)
-    assert before[1] == (*prior_findings, *findings)
-    recovery_summary = restored_journal.read_evidence(scope, receipts[0].evidence_id)
-    reopened_store = RedAssessmentStore(restored_store.path)
+    reopened_store = RedAssessmentStore(journal.store.path)
     reopened_queue = RedAssessmentQueue(reopened_store)
     reopened_journal = RedEvidenceStore(reopened_store, restored_journal.evidence_root)
-    assert RedAssessmentRecovery(queue=reopened_queue, journal=reopened_journal).recover(
-        scope, recovered_at=NOW + timedelta(minutes=3),
-    ) == ()
-    assert reopened_queue.list_jobs(scope) == recovered
-    assert (reopened_journal.list_receipts(scope), reopened_journal.list_findings(scope)) == before
+    assert (
+        RedAssessmentRecovery(queue=reopened_queue, journal=reopened_journal).recover(
+            lease,
+            prove_quiescent=lambda _: pytest.fail("terminal lease"),
+            recovered_at=NOW + timedelta(minutes=3),
+        )
+        is None
+    )
+    assert reopened_queue.list_jobs(scope) == (recovered,)
+    assert reopened_journal.list_findings(scope) == findings
+    assert reopened_journal.list_receipts(scope) == receipts_before
     assert reopened_journal.read_evidence(scope, "evidence-t22") == prior_summary
-    assert reopened_journal.read_evidence(scope, receipts[0].evidence_id) == recovery_summary
-    assert attempts == [recovery_work.operation_id]
+    assert {
+        path: path.read_bytes() for path in journal.evidence_root.rglob("*.json")
+    } == evidence_before
+    assert attempts == (
+        [] if evidence in {"before-stage", "before-worker"} else [recovery_work.operation_id]
+    )
