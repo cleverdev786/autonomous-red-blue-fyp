@@ -9,7 +9,7 @@ from hashlib import sha256
 from os import geteuid
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
@@ -29,10 +29,15 @@ from services.target_registry import TargetRegistry, TargetRegistryError
 STORE_ID = 0x4D42494D
 MAX_RECEIPTS = 24
 COMPLETED = {AssessmentState.COMPLETED, AssessmentState.COMPLETED_WITH_LIMITATIONS}
+EvidenceRevision = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
 class ImportDenied(Exception):
     """The selected Red record is unavailable or unsuitable for import."""
+
+
+class ManualReviewDenied(Exception):
+    """The current retained investigation cannot be referred."""
 
 
 class InvestigationsUnavailable(Exception):
@@ -71,6 +76,20 @@ class ImportedInvestigation(BaseModel):
     category: VulnerabilityClass
     coverage: CoverageDTO
     receipts: tuple[ImportedReceipt, ...] = Field(min_length=1, max_length=MAX_RECEIPTS)
+
+
+class ManualReviewDisposition(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operator: str
+    recorded_at: AwareDatetime
+    evidence_revision: EvidenceRevision
+    reason: Literal["source_confirmation_unavailable"] = "source_confirmation_unavailable"
+
+
+class InvestigationView(ImportedInvestigation):
+    evidence_revision: EvidenceRevision
+    manual_review: ManualReviewDisposition | None
 
 
 class InvestigationImports:
@@ -276,9 +295,11 @@ class InvestigationImports:
         )
 
     @contextmanager
-    def _database(self, *, write: bool = False) -> Iterator[sqlite3.Connection | None]:
+    def _database(
+        self, *, write: bool = False, create: bool = False
+    ) -> Iterator[sqlite3.Connection | None]:
         try:
-            if write:
+            if create:
                 self.path.parent.mkdir(mode=0o700, exist_ok=True)
             try:
                 parent = self.path.parent.lstat()
@@ -287,7 +308,7 @@ class InvestigationImports:
                 return
             if not S_ISDIR(parent.st_mode) or parent.st_uid != geteuid() or parent.st_mode & 0o077:
                 raise InvestigationsUnavailable
-            if write:
+            if create:
                 try:
                     self.path.touch(mode=0o600, exist_ok=False)
                 except FileExistsError:
@@ -308,6 +329,7 @@ class InvestigationImports:
             with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db, db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 if write:
+                    db.execute("PRAGMA foreign_keys=ON")
                     db.execute("BEGIN IMMEDIATE")
                 store_id = db.execute("PRAGMA application_id").fetchone()[0]
                 if (
@@ -315,7 +337,7 @@ class InvestigationImports:
                     and not db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
                 ):
                     # A process may have stopped after creating the file and before committing the schema.
-                    if not write:
+                    if not create:
                         yield None
                         return
                     db.execute(f"PRAGMA application_id={STORE_ID}")
@@ -350,37 +372,101 @@ class InvestigationImports:
             raise InvestigationsUnavailable
         return record
 
-    def list(self, owner: str) -> list[ImportedInvestigation]:
+    def _views(
+        self, db: sqlite3.Connection, owner: str, rows: list[tuple]
+    ) -> list[InvestigationView]:
+        reviews = {}
+        if (
+            rows
+            and db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='manual_review_dispositions'"
+            ).fetchone()
+        ):
+            # Only IDs from the already owner-scoped, bounded investigation query are included.
+            placeholders = ",".join("?" for _ in rows)
+            reviews = dict(
+                db.execute(
+                    f"SELECT investigation_id, decision FROM manual_review_dispositions "
+                    f"WHERE investigation_id IN ({placeholders})",
+                    tuple(row[0] for row in rows),
+                )
+            )
+        views = []
+        for row in rows:
+            item = self._read(row)
+            evidence_revision = row[4]
+            payload = reviews.get(str(item.investigation_id))
+            decision = None
+            if payload is not None:
+                decision = ManualReviewDisposition.model_validate_json(payload)
+                if decision.operator != owner or decision.evidence_revision != evidence_revision:
+                    raise InvestigationsUnavailable
+            views.append(
+                InvestigationView(
+                    **item.model_dump(), evidence_revision=evidence_revision, manual_review=decision
+                )
+            )
+        return views
+
+    @staticmethod
+    def _owned_row(db: sqlite3.Connection, owner: str, investigation_id: UUID) -> tuple | None:
+        return db.execute(
+            """
+            SELECT investigation_id, assessment_id, finding_id, payload, payload_sha256
+            FROM investigations WHERE owner=? AND investigation_id=?
+        """,
+            (owner, str(investigation_id)),
+        ).fetchone()
+
+    def list(self, owner: str) -> list[InvestigationView]:
         with self._database() as db:
             if db is None:
                 return []
-            return [
-                self._read(row)
-                for row in db.execute(
-                    """
+            rows = db.execute(
+                """
                 SELECT investigation_id, assessment_id, finding_id, payload, payload_sha256
                 FROM investigations WHERE owner=? ORDER BY rowid DESC LIMIT 50
             """,
-                    (owner,),
-                )
-            ]
+                (owner,),
+            ).fetchall()
+            return self._views(db, owner, rows)
 
-    def read(self, owner: str, investigation_id: UUID) -> ImportedInvestigation | None:
+    def read(self, owner: str, investigation_id: UUID) -> InvestigationView | None:
         with self._database() as db:
             if db is None:
                 return None
-            row = db.execute(
-                """
-                SELECT investigation_id, assessment_id, finding_id, payload, payload_sha256
-                FROM investigations WHERE owner=? AND investigation_id=?
-            """,
-                (owner, str(investigation_id)),
-            ).fetchone()
-            return self._read(row) if row is not None else None
+            row = self._owned_row(db, owner, investigation_id)
+            return self._views(db, owner, [row])[0] if row is not None else None
 
-    def import_finding(
-        self, owner: str, assessment_id: str, finding_id: str
-    ) -> ImportedInvestigation:
+    def refer_for_manual_review(
+        self, owner: str, investigation_id: UUID, evidence_revision: str
+    ) -> InvestigationView:
+        with self._database(write=True) as db:
+            row = self._owned_row(db, owner, investigation_id) if db is not None else None
+            if db is None or row is None:
+                raise ManualReviewDenied("investigation_not_found")
+            current = self._views(db, owner, [row])[0]
+            if current.evidence_revision != evidence_revision:
+                raise ManualReviewDenied("stale_evidence")
+            if current.manual_review is not None:
+                return current
+
+            decision = ManualReviewDisposition(
+                operator=owner, recorded_at=datetime.now(UTC), evidence_revision=evidence_revision
+            )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS manual_review_dispositions (
+                    investigation_id TEXT PRIMARY KEY REFERENCES investigations(investigation_id),
+                    decision TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                "INSERT INTO manual_review_dispositions VALUES (?, ?)",
+                (str(investigation_id), decision.model_dump_json()),
+            )
+            return current.model_copy(update={"manual_review": decision})
+
+    def import_finding(self, owner: str, assessment_id: str, finding_id: str) -> InvestigationView:
         try:
             proposal = self._resolve(assessment_id, finding_id)
         except (
@@ -392,7 +478,7 @@ class InvestigationImports:
         ) as exc:
             raise ImportDenied("evidence_unavailable") from exc
         payload = proposal.model_dump_json()
-        with self._database(write=True) as db:
+        with self._database(write=True, create=True) as db:
             if db is None:
                 raise InvestigationsUnavailable
             row = db.execute(
@@ -411,7 +497,7 @@ class InvestigationImports:
                     }
                 ):
                     raise ImportDenied("retained_evidence_conflict")
-                return saved
+                return self._views(db, owner, [row])[0]
             db.execute(
                 """
                 INSERT INTO investigations
@@ -427,4 +513,8 @@ class InvestigationImports:
                     sha256(payload.encode()).hexdigest(),
                 ),
             )
-        return proposal
+        return InvestigationView(
+            **proposal.model_dump(),
+            evidence_revision=sha256(payload.encode()).hexdigest(),
+            manual_review=None,
+        )

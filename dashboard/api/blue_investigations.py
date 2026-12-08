@@ -12,9 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from dashboard.api.command_json import CommandTooLarge, decode_command
 from schemas.common import Identifier
 from services.blue.investigation_import import (
+    EvidenceRevision,
     ImportDenied,
     InvestigationImports,
     InvestigationsUnavailable,
+    ManualReviewDenied,
 )
 
 
@@ -23,6 +25,12 @@ class ImportFinding(BaseModel):
 
     assessment_id: Identifier
     finding_id: Identifier
+
+
+class ReferForManualReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_revision: EvidenceRevision
 
 
 def register_blue_investigations(
@@ -91,8 +99,7 @@ def register_blue_investigations(
             return failure("investigation_not_found", 404)
         return respond(item.model_dump(mode="json"))
 
-    @router.post("")
-    async def import_finding(request: Request) -> JSONResponse:
+    def authorize_mutation(request: Request) -> JSONResponse | None:
         if request.headers.get("origin") not in allowed_origins:
             return failure("invalid_origin", 403)
         owner = request.state.local_operator
@@ -105,6 +112,13 @@ def register_blue_investigations(
             != "application/json"
         ):
             return failure("invalid_content_type", 415)
+        return None
+
+    @router.post("")
+    async def import_finding(request: Request) -> JSONResponse:
+        denied = authorize_mutation(request)
+        if denied is not None:
+            return denied
         try:
             command = await decode_command(request, ImportFinding, limit=2048)
         except CommandTooLarge:
@@ -113,10 +127,38 @@ def register_blue_investigations(
             return failure("invalid_request", 422)
         try:
             item = await run_in_threadpool(
-                store.import_finding, owner, command.assessment_id, command.finding_id
+                store.import_finding,
+                request.state.local_operator,
+                command.assessment_id,
+                command.finding_id,
             )
         except ImportDenied as exc:
             return source_denied(exc)
+        except InvestigationsUnavailable:
+            return failure("investigations_unavailable", 503)
+        return respond(item.model_dump(mode="json"))
+
+    @router.post("/{investigation_id}/manual-review")
+    async def refer_for_manual_review(request: Request, investigation_id: UUID) -> JSONResponse:
+        denied = authorize_mutation(request)
+        if denied is not None:
+            return denied
+        try:
+            command = await decode_command(request, ReferForManualReview, limit=2048)
+        except CommandTooLarge:
+            return failure("oversized_request", 413)
+        except (ValueError, RecursionError):
+            return failure("invalid_request", 422)
+        try:
+            item = await run_in_threadpool(
+                store.refer_for_manual_review,
+                request.state.local_operator,
+                investigation_id,
+                command.evidence_revision,
+            )
+        except ManualReviewDenied as exc:
+            code = str(exc)
+            return failure(code, 404 if code == "investigation_not_found" else 409)
         except InvestigationsUnavailable:
             return failure("investigations_unavailable", 503)
         return respond(item.model_dump(mode="json"))

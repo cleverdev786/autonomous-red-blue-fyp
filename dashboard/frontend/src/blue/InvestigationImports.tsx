@@ -6,6 +6,12 @@ import { EmptyState, LoadingState, Notice } from "../ui";
 
 const endpoint = "/api/blue/investigations";
 const categories = { sql_injection: "SQL injection", xss: "Cross-site scripting", path_traversal: "Path traversal" };
+type ManualReview = {
+  operator: string;
+  recorded_at: string;
+  evidence_revision: string;
+  reason: "source_confirmation_unavailable";
+};
 type Investigation = {
   investigation_id: string;
   assessment_id: string;
@@ -14,6 +20,8 @@ type Investigation = {
   target_id: string;
   category: keyof typeof categories;
   status: "source_confirmation_pending";
+  evidence_revision: string;
+  manual_review: ManualReview | null;
   coverage: { executed: number; eligible: number; coverage_complete: boolean };
   receipts: { receipt_id: string; evidence_sha256: string; request_count: number }[];
 };
@@ -24,19 +32,28 @@ type Navigate = (event: MouseEvent<HTMLAnchorElement>, path: string) => void;
 type ReadState<T> = { value: T } | { error: unknown } | null;
 const isIdentifier = (value: unknown): value is string =>
   typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(value);
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 function investigation(value: unknown): Investigation {
   const item = value as Investigation | null;
   if (!item || !isFixtureId(item.investigation_id) || !isIdentifier(item.assessment_id) ||
       !isIdentifier(item.finding_id) || !isIdentifier(item.target_id) ||
       !Object.hasOwn(categories, item.category) || item.status !== "source_confirmation_pending" ||
+      !isDigest(item.evidence_revision) ||
       !["completed", "completed_with_limitations"].includes(item.assessment_status) ||
       !Number.isSafeInteger(item.coverage?.executed) || !Number.isSafeInteger(item.coverage?.eligible) ||
       typeof item.coverage.coverage_complete !== "boolean" || !Array.isArray(item.receipts) ||
       item.receipts.length < 1 || item.receipts.length > 24 ||
       !item.receipts.every(receipt => isIdentifier(receipt?.receipt_id) &&
-        /^[a-f0-9]{64}$/.test(receipt.evidence_sha256) && Number.isSafeInteger(receipt.request_count))) {
+        isDigest(receipt.evidence_sha256) && Number.isSafeInteger(receipt.request_count))) {
     throw new ApiRequestError("schema", "Invalid investigation.");
+  }
+  const decision = item.manual_review;
+  if (decision !== null && (!decision || typeof decision.operator !== "string" || !decision.operator ||
+      typeof decision.recorded_at !== "string" || !Number.isFinite(Date.parse(decision.recorded_at)) ||
+      decision.reason !== "source_confirmation_unavailable" || decision.evidence_revision !== item.evidence_revision)) {
+    throw new ApiRequestError("schema", "Invalid manual-review disposition.");
   }
   return item;
 }
@@ -97,6 +114,7 @@ export function ImportedInvestigations({ onNavigate }: { onNavigate: Navigate })
           <a className="font-medium underline underline-offset-2" href={href} onClick={event => onNavigate(event, href)}>
             {categories[item.category]} · {item.assessment_id} · {item.finding_id}
           </a>
+          {item.manual_review && <span className="block text-sm">Unresolved · Referred for manual review</span>}
         </li>;
       })}</ul>}
   </section>;
@@ -185,8 +203,48 @@ export function ImportedInvestigation({ id, onNavigate }: { id: string; onNaviga
     if (item.investigation_id !== id.toLowerCase()) throw new ApiRequestError("schema", "Mismatched investigation.");
     return item;
   }, id);
+  const [recorded, setRecorded] = useState<ManualReview | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const command = useRef<AbortController | null>(null);
+  const reviewStatus = useRef<HTMLDivElement>(null);
+  useEffect(() => () => command.current?.abort(), []);
+  useEffect(() => { if (recorded) reviewStatus.current?.focus(); }, [recorded]);
+
+  async function refer(item: Investigation) {
+    if (command.current) return;
+    const controller = new AbortController();
+    command.current = controller;
+    setPending(true);
+    setError("");
+    try {
+      const csrfToken = await readCsrf(controller.signal);
+      const result = investigation(await requestJson(
+        `${endpoint}/${encodeURIComponent(item.investigation_id)}/manual-review`, {
+          method: "POST", signal: controller.signal,
+          headers: { "Content-Type": "application/json", "X-Blue-CSRF": csrfToken },
+          body: JSON.stringify({ evidence_revision: item.evidence_revision }),
+        },
+      ));
+      if (result.investigation_id !== item.investigation_id ||
+          result.evidence_revision !== item.evidence_revision || !result.manual_review) {
+        throw new ApiRequestError("schema", "Mismatched manual-review disposition.");
+      }
+      if (!controller.signal.aborted) setRecorded(result.manual_review);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(
+        failure instanceof ApiRequestError && failure.status === 409
+          ? "The retained evidence has changed. Reload this investigation before retrying."
+          : "The referral could not be saved. Try again.",
+      );
+    } finally {
+      command.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
 
   const item = state && "value" in state ? state.value : null;
+  const decision = recorded ?? item?.manual_review;
   return <div className="mars-content grid gap-4">
     <a className="w-fit underline" href={blueRoute.path} onClick={event => onNavigate(event, blueRoute.path)}>Back to Blue Team</a>
     {state === null ? <LoadingState label="Loading imported investigation…" />
@@ -207,6 +265,18 @@ export function ImportedInvestigation({ id, onNavigate }: { id: string; onNaviga
             <span className="block text-sm">Evidence SHA-256 {receipt.evidence_sha256}</span>
           </li>)}
         </ul>
+        {decision ? <div ref={reviewStatus} tabIndex={-1}>
+          <h3 className="font-semibold">Unresolved · Referred for manual review</h3>
+          <p>Source confirmation unavailable</p>
+          <p className="text-sm">{decision.operator} · <time dateTime={decision.recorded_at}>
+            {new Date(decision.recorded_at).toLocaleString()}
+          </time></p>
+        </div> : <div>
+          {error && <p role="alert">{error}</p>}
+          <Button type="button" variant="outline" disabled={pending} onClick={() => void refer(item)}>
+            {pending ? "Recording referral…" : "Refer for manual review"}
+          </Button>
+        </div>}
       </section>}
   </div>;
 }

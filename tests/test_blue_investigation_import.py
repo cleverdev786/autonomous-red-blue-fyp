@@ -4,6 +4,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -333,3 +334,137 @@ def test_import_token_is_available_when_retained_store_cannot_be_read(red_record
     assert client.get(f"{API}/csrf").status_code == 200
     assert import_finding(client).status_code == 503
     assert (path / red_db.name).read_text() == "unavailable"
+
+
+def refer_for_manual_review(client, item):
+    token = client.get(f"{API}/csrf").json()["csrf_token"]
+    return client.post(
+        f"{API}/{item['investigation_id']}/manual-review",
+        json={"evidence_revision": item.get("evidence_revision", "0" * 64)},
+        headers={"Origin": ORIGIN, "X-Blue-CSRF": token},
+    )
+
+
+def test_manual_review_is_durable_and_keeps_source_confirmation_pending(red_record):
+    red_db, artifact = red_record
+    before = red_db.read_bytes(), artifact.read_bytes()
+    first = client_for(create_console_app(red_state_db=red_db))
+    imported = import_finding(first).json()
+    response = refer_for_manual_review(first, imported)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    disposition = saved.pop("manual_review")
+    assert saved == {key: value for key, value in imported.items() if key != "manual_review"}
+    assert saved["status"] == "source_confirmation_pending"
+    assert disposition["operator"] == "alice"
+    assert disposition["reason"] == "source_confirmation_unavailable"
+    assert disposition["evidence_revision"] == imported["evidence_revision"]
+    assert datetime.fromisoformat(disposition["recorded_at"]).tzinfo is not None
+
+    owner = client_for(create_console_app(red_state_db=red_db))
+    expected = {**saved, "manual_review": disposition}
+    detail = f"{API}/{saved['investigation_id']}"
+    assert owner.get(detail).json() == expected
+    assert owner.get(API).json()["items"] == [expected]
+    assert refer_for_manual_review(owner, imported).json() == expected
+    assert import_finding(owner).json() == expected
+    assert (red_db.read_bytes(), artifact.read_bytes()) == before
+
+
+def test_review_denials_leave_existing_store_byte_identical(red_record):
+    red_db, artifact = red_record
+    app = create_console_app(red_state_db=red_db)
+    owner = client_for(app)
+    saved = import_finding(owner).json()
+    path = red_db.parent / "blue-investigations" / red_db.name
+    before = path.read_bytes(), red_db.read_bytes(), artifact.read_bytes()
+    endpoint = f"{API}/{saved['investigation_id']}/manual-review"
+    command = {"evidence_revision": saved["evidence_revision"]}
+    token = owner.get(f"{API}/csrf").json()["csrf_token"]
+    headers = {"Origin": ORIGIN, "X-Blue-CSRF": token}
+    foreign = client_for(app, "bob")
+    assert TestClient(app).post(endpoint, json=command, headers=headers).status_code == 401
+    assert (
+        owner.post(
+            endpoint,
+            json=command,
+            headers={
+                **headers,
+                "Origin": "https://example.test",
+            },
+        ).status_code
+        == 403
+    )
+    assert owner.post(endpoint, json=command, headers={"Origin": ORIGIN}).status_code == 403
+    assert foreign.post(endpoint, json=command, headers=headers).status_code == 403
+    assert refer_for_manual_review(foreign, saved).status_code == 404
+    assert refer_for_manual_review(owner, {**saved, "evidence_revision": "0" * 64}).json() == {
+        "detail": "stale_evidence",
+    }
+    for field in ("owner", "reason", "execution_requested"):
+        assert (
+            owner.post(endpoint, json={**command, field: True}, headers=headers).status_code == 422
+        )
+    assert owner.get(endpoint.removesuffix("/manual-review")).json() == saved
+    assert (path.read_bytes(), red_db.read_bytes(), artifact.read_bytes()) == before
+
+
+def test_manual_review_serializes_replays_and_preserves_retained_payload(red_record):
+    red_db, _ = red_record
+    app = create_console_app(red_state_db=red_db)
+    owner = client_for(app)
+    saved = import_finding(owner).json()
+    path = red_db.parent / "blue-investigations" / red_db.name
+    with sqlite3.connect(path) as db:
+        original = db.execute("SELECT payload, payload_sha256 FROM investigations").fetchone()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(
+            lambda client: refer_for_manual_review(client, saved), (owner, client_for(app))
+        )
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    with sqlite3.connect(path) as db:
+        assert (
+            db.execute("SELECT payload, payload_sha256 FROM investigations").fetchone() == original
+        )
+        assert db.execute("SELECT count(*) FROM manual_review_dispositions").fetchone() == (1,)
+        assert db.execute(
+            "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name"
+        ).fetchall() == [("investigations",), ("manual_review_dispositions",)]
+
+
+def test_manual_review_compares_the_exact_retained_evidence_revision(red_record):
+    red_db, _ = red_record
+    owner = client_for(create_console_app(red_state_db=red_db))
+    saved = import_finding(owner).json()
+    path = red_db.parent / "blue-investigations" / red_db.name
+    with sqlite3.connect(path) as db:
+        (payload,) = db.execute("SELECT payload FROM investigations").fetchone()
+        newer = payload.replace('"receipt-one"', '"replacement-receipt"')
+        assert newer != payload
+        db.execute(
+            "UPDATE investigations SET payload=?, payload_sha256=?",
+            (newer, sha256(newer.encode()).hexdigest()),
+        )
+    before = path.read_bytes()
+    assert refer_for_manual_review(owner, saved).status_code == 409
+    assert path.read_bytes() == before
+    current = owner.get(f"{API}/{saved['investigation_id']}").json()
+    assert current["evidence_revision"] != saved["evidence_revision"]
+    assert refer_for_manual_review(owner, current).status_code == 200
+    assert refer_for_manual_review(owner, saved).status_code == 409
+
+
+def test_review_of_unknown_investigation_does_not_create_a_store(red_record):
+    red_db, _ = red_record
+    owner = client_for(create_console_app(red_state_db=red_db))
+    result = refer_for_manual_review(
+        owner,
+        {
+            "investigation_id": "8cb5b9a5-3261-41bc-8272-e6c52ce7b224",
+            "evidence_revision": "0" * 64,
+        },
+    )
+    assert result.status_code == 404
+    assert not (red_db.parent / "blue-investigations").exists()
