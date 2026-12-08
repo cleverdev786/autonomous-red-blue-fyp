@@ -43,6 +43,21 @@ class MonitoringUnavailable(Exception):
     """The dedicated store cannot be safely read or written."""
 
 
+class InvestigationReviewDenied(Exception):
+    """The selected investigation cannot be dismissed."""
+
+
+DismissalReason = Literal["expected_activity", "insufficient_evidence"]
+
+
+class InvestigationDismissal(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reason: DismissalReason
+    operator: str
+    dismissed_at: AwareDatetime
+
+
 class CaptureSource(Protocol):
     def identity(self, container_id: str, session_id: UUID) -> str: ...
 
@@ -277,6 +292,82 @@ class RetainedMonitoring:
         with self._database() as db:
             row = self._owned_row(db, owner, session)
             return _validated_report(row) if row and row["report"] is not None else None
+
+    def read_dismissal(
+        self, owner: str, session: UUID, group: UUID
+    ) -> InvestigationDismissal | None:
+        with self._database() as db:
+            capture = self._dismissal_capture(db, owner, session, group)
+            assert db is not None
+            return self._dismissal(db, capture, group)
+
+    def dismiss(
+        self, owner: str, session: UUID, group: UUID, reason: DismissalReason
+    ) -> InvestigationDismissal:
+        with self._database(write=True) as db:
+            capture = self._dismissal_capture(db, owner, session, group)
+            assert db is not None
+            existing = self._dismissal(db, capture, group)
+            if existing is not None:
+                if existing.reason != reason:
+                    raise InvestigationReviewDenied("dismissal_conflict")
+                return existing
+            decision = InvestigationDismissal(
+                reason=reason, operator=owner, dismissed_at=self._clock()
+            )
+            db.execute("""CREATE TABLE IF NOT EXISTS investigation_dismissals (
+                session_id TEXT NOT NULL, group_id TEXT NOT NULL, report_sha256 TEXT NOT NULL,
+                decision TEXT NOT NULL, PRIMARY KEY (session_id, group_id)
+            )""")
+            db.execute(
+                "INSERT INTO investigation_dismissals VALUES (?, ?, ?, ?)",
+                (str(session), str(group), capture["report_sha256"], decision.model_dump_json()),
+            )
+            return decision
+
+    def _dismissal_capture(
+        self, db: sqlite3.Connection | None, owner: str, session: UUID, group: UUID
+    ) -> sqlite3.Row:
+        capture = self._owned_row(db, owner, session)
+        if capture is None or capture["report"] is None:
+            raise InvestigationReviewDenied("investigation_not_found")
+        report = _validated_report(capture)
+        target = next((item for item in report.groups if item.group_id == group), None)
+        if target is None:
+            raise InvestigationReviewDenied("investigation_not_found")
+        if (
+            report.status != "captured"
+            or target.classification != "suspicious"
+            or target.verification != "unconfirmed"
+        ):
+            raise InvestigationReviewDenied("dismissal_unavailable")
+        return capture
+
+    @staticmethod
+    def _dismissal(
+        db: sqlite3.Connection, capture: sqlite3.Row, group: UUID
+    ) -> InvestigationDismissal | None:
+        if (
+            db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'investigation_dismissals'"
+            ).fetchone()
+            is None
+        ):
+            return None
+        row = db.execute(
+            "SELECT report_sha256, decision FROM investigation_dismissals "
+            "WHERE session_id = ? AND group_id = ?",
+            (capture["session_id"], str(group)),
+        ).fetchone()
+        if row is None:
+            return None
+        decision = InvestigationDismissal.model_validate_json(row["decision"])
+        if (
+            row["report_sha256"] != capture["report_sha256"]
+            or decision.operator != capture["owner"]
+        ):
+            raise MonitoringUnavailable
+        return decision
 
     def list_recent(self, owner: str) -> list[CaptureSummary]:
         with self._database() as db:

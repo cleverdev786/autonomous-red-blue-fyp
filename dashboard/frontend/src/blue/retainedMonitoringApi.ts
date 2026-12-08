@@ -51,6 +51,40 @@ type Observation = {
 };
 export type CaptureReport = CaptureSummary & { observations: Observation[]; groups: InvestigationGroup[] };
 
+export const dismissalReasons = {
+  expected_activity: "Expected activity",
+  insufficient_evidence: "Insufficient evidence",
+} as const;
+
+export type DismissalReason = keyof typeof dismissalReasons;
+type Dismissal = { reason: DismissalReason; operator: string; dismissed_at: string };
+export type DismissalReview = { dismissal: Dismissal | null; csrf_token: string };
+
+function dismissalPath(capture: string, group: string) {
+  return `${endpoint}/${encodeURIComponent(capture)}/investigations/${encodeURIComponent(group)}/dismissal`;
+}
+
+function readDecision(value: unknown): Dismissal {
+  const decision = value as Dismissal | null;
+  if (!decision || typeof decision.reason !== "string" || !Object.hasOwn(dismissalReasons, decision.reason) ||
+      typeof decision.operator !== "string" || !decision.operator || !isDate(decision.dismissed_at)) return invalid();
+  return decision;
+}
+
+export async function readDismissal(capture: string, group: string, signal: AbortSignal): Promise<DismissalReview> {
+  const review = await requestJson<DismissalReview>(dismissalPath(capture, group), { signal });
+  if (typeof review?.csrf_token !== "string" || !/^[0-9a-f]{64}$/.test(review.csrf_token)) return invalid();
+  return { csrf_token: review.csrf_token, dismissal: review.dismissal === null ? null : readDecision(review.dismissal) };
+}
+
+export async function dismissInvestigation(capture: string, group: string, reason: DismissalReason, csrf: string) {
+  return readDecision(await requestJson(dismissalPath(capture, group), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Blue-CSRF": csrf },
+    body: JSON.stringify({ reason }),
+  }));
+}
+
 function invalid(): never {
   throw new ApiRequestError("schema", "Retained monitoring returned an invalid response.");
 }

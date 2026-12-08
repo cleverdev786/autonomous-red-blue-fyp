@@ -4,7 +4,8 @@ import { Button } from "../components/ui/button";
 import { blueRoute, retainedMonitoringPath } from "../routes";
 import { EmptyState, LoadingState, Notice } from "../ui";
 import { categories, countLabels, eventLabels, listCaptures, readCapture, type CaptureSummary,
-  type CaptureReport, type InvestigationGroup } from "./retainedMonitoringApi";
+  type CaptureReport, type InvestigationGroup, dismissalReasons, dismissInvestigation, readDismissal,
+  type DismissalReason, type DismissalReview } from "./retainedMonitoringApi";
 
 type Navigate = (event: MouseEvent<HTMLAnchorElement>, path: string) => void;
 type State = { kind: "loading" | "missing" | "denied" | "unavailable" }
@@ -146,6 +147,8 @@ function Investigation({ group, report }: { group: InvestigationGroup; report: C
       <div><dt>Verification</dt><dd>{group.verification === "unconfirmed" ? "Unconfirmed" : "Not applicable"}</dd></div>
     </dl>
     {group.verification === "unconfirmed" && <p className="text-muted-foreground">Independent confirmation is required.</p>}
+    {report.status === "captured" && group.classification === "suspicious" && group.verification === "unconfirmed" &&
+      <InvestigationDismissal capture={report.session_id} group={group.group_id} />}
     <h3 className="font-semibold">Observation timeline</h3>
     <ol className="grid gap-2 pl-5 list-decimal">
       {timeline.map(item => {
@@ -165,4 +168,67 @@ function Investigation({ group, report }: { group: InvestigationGroup; report: C
       })}
     </ol>
   </section>;
+}
+
+function InvestigationDismissal({ capture, group }: { capture: string; group: string }) {
+  const [review, setReview] = useState<DismissalReview>();
+  const [reason, setReason] = useState<DismissalReason | "">("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void readDismissal(capture, group, controller.signal).then(result => {
+      if (!controller.signal.aborted) setReview(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Investigation review unavailable.");
+    });
+    return () => controller.abort();
+  }, [capture, group, retry]);
+
+  if (!review) return error ? <Notice title={error}>
+    <Button type="button" variant="outline" onClick={() => {
+      setError("");
+      setRetry(value => value + 1);
+    }}>Retry</Button>
+  </Notice> : <LoadingState label="Loading investigation review…" />;
+  const decision = review.dismissal;
+  return <div className="grid gap-2">
+    <div role="status">{decision && <>
+      <strong>Dismissed</strong>
+      <p className="break-words">{dismissalReasons[decision.reason]} · {decision.operator} ·{" "}
+        <time dateTime={decision.dismissed_at}>{formatTime(decision.dismissed_at)}</time></p>
+    </>}</div>
+    {!decision && <form className="grid gap-2" onSubmit={event => {
+      event.preventDefault();
+      if (!reason || pending) return;
+      setPending(true);
+      setError("");
+      void dismissInvestigation(capture, group, reason, review.csrf_token)
+        .then(dismissal => setReview({ ...review, dismissal }))
+        .catch(() => {
+          setError("Dismissal could not be confirmed. Check the saved decision before retrying.");
+          setReview(undefined);
+          setRetry(value => value + 1);
+        }).finally(() => setPending(false));
+    }}>
+      <p>Dismissal is final for this investigation.</p>
+      {error && <p role="alert">{error}</p>}
+      <label className="flex flex-wrap items-center gap-2">
+        Dismissal reason
+        <select className="rounded-md border border-border bg-background px-2 py-1 text-foreground"
+          value={reason} disabled={pending} required onChange={event => {
+            const value = event.target.value;
+            setReason(Object.hasOwn(dismissalReasons, value) ? value as DismissalReason : "");
+          }}>
+          <option value="">Choose a reason</option>
+          {Object.entries(dismissalReasons).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+        </select>
+      </label>
+      <Button className="w-fit" type="submit" variant="outline" disabled={!reason || pending}>
+        {pending ? "Recording dismissal…" : "Dismiss investigation"}
+      </Button>
+    </form>}
+  </div>;
 }

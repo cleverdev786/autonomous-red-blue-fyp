@@ -8,7 +8,7 @@ const { MonitoringView } = compile("src/blue/MonitoringView.tsx");
 const { InvestigationWorkspace } = compile("src/blue/InvestigationWorkspace.tsx");
 const { FixtureReportView } = compile("src/blue/FixtureReportView.tsx");
 const { FixtureResultsView } = compile("src/blue/FixtureResultsView.tsx");
-const { readCapture } = compile("src/blue/retainedMonitoringApi.ts");
+const { readCapture, readDismissal, dismissInvestigation } = compile("src/blue/retainedMonitoringApi.ts");
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 
 const {
@@ -271,6 +271,22 @@ async function check() {
     await assert.rejects(() => readCapture(sessionId, signal), { kind: "schema" });
   }
   console.log("Retained capture observations accept legacy and allowlisted details: PASS");
+
+  const dismissalPath = `/api/blue/monitoring/captures/${sessionId}/investigations/${group.group_id}/dismissal`;
+  const decision = { reason: "expected_activity", operator: "owner", dismissed_at: legacyObservation.observed_at };
+  global.fetch = async (url, options) => {
+    assert.equal(url, dismissalPath);
+    if (options.method === "GET") return Response.json({ dismissal: null, csrf_token: "a".repeat(64) });
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["X-Blue-CSRF"], "a".repeat(64));
+    assert.deepEqual(JSON.parse(options.body), { reason: "expected_activity" });
+    return Response.json(decision);
+  };
+  const review = await readDismissal(sessionId, group.group_id, signal);
+  assert.equal(review.dismissal, null);
+  assert.deepEqual(await dismissInvestigation(sessionId, group.group_id, decision.reason, review.csrf_token), decision);
+  global.fetch = async () => Response.json({ dismissal: { ...decision, reason: "other" }, csrf_token: "a".repeat(64) });
+  await assert.rejects(() => readDismissal(sessionId, group.group_id, signal), { kind: "schema" });
 }
 
 check().catch(error => { console.error(error); process.exitCode = 1; });

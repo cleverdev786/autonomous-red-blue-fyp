@@ -103,8 +103,8 @@ def create_console_app(
     app.add_middleware(
         CORSMiddleware, allow_origins=sorted(ALLOWED_ORIGINS),
         allow_methods=["GET", "POST"],
-        allow_headers=["Authorization", "Content-Type",
-                       "X-Red-CSRF" if blue_fixture_sessions is None else "X-Blue-CSRF"],
+        allow_headers=["Authorization", "Content-Type", "X-Blue-CSRF",
+                       *(["X-Red-CSRF"] if blue_fixture_sessions is None else [])],
         allow_credentials=True,
     )
     if require_login:
