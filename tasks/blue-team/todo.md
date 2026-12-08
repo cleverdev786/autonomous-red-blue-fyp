@@ -2,7 +2,7 @@
 
 Task status is recorded below. No implementation permission implied. Use [plan.md](plan.md) for commands, approvals and checkpoint rules; [requirements.md](requirements.md) maps every accepted decision. Paths are proposed and must be reconciled with actual checkout. Each task is a bounded focused slice (target S/M, roughly 1–5 source files; split if larger). Tests first for behavior; include denial/edge case, record commands/results/skips. Explicit authorization for each task and separately for live tests, installs, destructive operations and Git development commits. Do not start next task automatically. At every checkpoint, verify completed slices and review before proceeding.
 
-**Current checkpoint (2026-12-07).** See the [post-G8 roadmap checkpoint](#post-g8-roadmap-checkpoint), [post-B63 audit](#post-b63-audit-checkpoint) and [stabilization checklist](#stabilization-checklist).
+**Current checkpoint (2026-12-08, through `ad84ed0`).** See the [current evidence ledger](#december-8-implementation-checkpoint), [completion roadmap](plan.md#completion-roadmap), and [stabilization checklist](#stabilization-checklist). B18/G8 remains parked.
 
 
 ## Phase 0 — Qualification
@@ -1399,6 +1399,18 @@ The owner accepted the B61 fixture slice on 2026-12-05.
 
 > Checkpoint after B63: review actual evidence, run relevant regression checks, record blockers and obtain owner approval before next slice.
 
+## December 8 implementation checkpoint
+
+| Evidence class | Implemented scope and remaining acceptance |
+|---|---|
+| Normal-console passive review | The [B51 record](#b51--monitoring-and-investigation-workspace) includes one authorized benign Store stdout capture with retained readback. The console supports observation inspection and eligible unconfirmed-investigation dismissal. Collection is a bounded host-side one-shot. CRS visibility applies to traffic through the qualified detection-only proxy. Full B51 and standalone confirmation under B35 remain open. |
+| Normal-console historical review | The [B34 import exception](#b34--eligible-red-to-blue-continuation) retains one eligible historical finding with provenance and coverage. The [B26 referral exception](#b26--bounded-alternatives-and-unresolved-cases) records an unresolved manual review disposition. Source confirmation stays pending. Both operations are limited to data and review. Full B26 and B34 remain open. |
+| Offline source review | [B24/B25](#b24--second-remediation-family) qualify narrow source patterns. The [B52 preview](#b52--technical-candidate-and-evidence-review) exposes three pinned inert examples in the normal console. Applicability to actual cases, operational candidate verification and full B24/B25/B52 acceptance remain open. |
+| Offline Red recovery | [S03](#s03--p1-red-restart-and-durable-evidence) has a committed terminal reconciliation slice for one known abandoned and quiescent lease. The latest recorded isolated regression passed **969 tests**, with **5 live skips** and **16 deselections**. Production proof of abandonment and external quiescence, durable verification inputs, startup integration and operational restart evidence still gate S03. |
+| Fixture walkthrough | The segregated [B63 fixture console](#b63--application-regression-and-ui-acceptance) and its paired Overview path cover the interim walkthrough. Fixture results and source previews confer zero candidate gate credit. Full B63 is open and B62 is deferred. |
+
+Owner review should prioritize the [independent mandatory work](plan.md#completion-roadmap), starting with the remaining S03 boundary. Keep the current fixture path as the interim walkthrough. Full Blue acceptance depends on explicit B18/G8 reopening and the existing task and release criteria.
+
 ## Post-B63 audit checkpoint
 
 The owner accepted the consolidated read-only audit as a planning checkpoint on 2026-12-06. The audit inspected `feat/blue-team` at `fe89cbe`, using `5d9c5d4` for the Blue comparison and `development` for the wider comparison. Independent Standards and Spec reviewers used GPT-6.2 Sol High. Diff hygiene, shell syntax, all 104 decision IDs and the three recorded B07 metadata digests were checked directly. Application, browser and Docker results below are recorded evidence.
@@ -1493,7 +1505,7 @@ git diff --check
 - **Defensive verification on 2026-12-06.** Owner-limited fixture verification on `40e1051` with the S02 working-tree changes present. Scope was SQLite state, evidence files and inert worker calls. No production recovery, startup wiring or dispatch code changed.
 - **Evidence integrity.** The [journal regression](../../tests/test_red_evidence_store.py) reopened read-only and retained receipt attribution, evidence metadata and original bytes. It denied missing and altered evidence files without changing their records. Other journal cases denied cross-scope access and mismatched receipt bindings.
 - **Lease and interruption.** The [queue regression](../../tests/test_red_queue.py) reopened an active lease with its original owner and token. It denied a second claim, completion by another worker and completion with a stale token. The [interrupted-stage regression](../../tests/test_red_orchestrator_states.py) preserved a running stage across reopen without redispatch. In the [known-interruption fixture](../../tests/test_red_cancel_retry.py), the only worker call was the inert interruption. Direct recovery produced one inconclusive finding tied to its receipt. A second reopen and recovery added no records or worker calls and preserved earlier findings, receipts and evidence bytes.
-- **Remaining blockers.** Ordinary queue completion verifies lease credentials. The separate recovery helper has no independent active-owner or abandonment check. Its completed-receipt branch does not validate the linked artifact before deciding the outcome. The helper is outside normal startup, and the worker's verification input remains process-local. These fixtures do not establish safe startup reconciliation or operational restart acceptance. S03 remains open.
+- **Blockers at the December 6 checkpoint.** Ordinary queue completion verified lease credentials. The recovery helper lacked a trusted quiescence check and its completed-receipt branch skipped linked artifact validation. The December 8 offline slice below addresses these two gaps at its controlled seam. Production proof, startup reconciliation, durable verification inputs and operational restart acceptance remain open.
 - **Results.** The following isolated selection passed **34 tests** with no skips or deselections in the selected cases. No live tools ran. Ruff lint for the three changed test files and `git diff --check` passed.
 - **Sol High review.** Standards identified a missing assertion for findings that predated the first recovery. The final fixture preserves those findings and binds the new inconclusive finding to the recovery receipt. Spec review confirmed the remaining blockers and found no issues in the revised fixture scope.
 
@@ -1509,7 +1521,7 @@ bwrap --unshare-user --unshare-net --unshare-pid --ro-bind / / \
 git diff --check
 ```
 
-**Offline terminal reconciliation slice (2026-12-08, owner-authorized on `02298c9`).**
+**Offline terminal reconciliation slice (2026-12-08, committed as `ad84ed0`).**
 
 - [x] **Verified for one interrupted execution lease.** The [offline reconciler](../../services/red_assessment_recovery.py) requires a trusted quiescence check covering the exact owner and its external work. It rechecks the persisted lease under the write transaction. Active, stale and already finished leases produce no recovery writes. Recovery cannot precede the claim or an existing cancellation request.
 - **Evidence and atomicity.** One SQLite transaction records the inconclusive finding and terminal queue, operation, assessment and applicable stage changes. A stage still queued before worker entry becomes blocked. An intact, unambiguous receipt summary can be linked for attribution, including an execution receipt marked completed. Missing, altered, ambiguous, scanner or mismatched evidence remains unlinked. Earlier evidence is preserved byte-for-byte. Recovery writes no replacement receipt or evidence file.
@@ -1626,7 +1638,7 @@ git diff --check
 
 **Browser evidence and limits.** Edge DevTools exercised the production build on two disposable loopback fixture apps in a private network namespace with `/run` masked. Keyboard activation reached the exact paired session. Back and reload preserved the navigation and preset report, `fixture_pass` and N/A. An absent pair and a different authenticated owner both saw an unavailable state. The tested navigation after authentication issued only GETs, contacted no Red APIs and left the disposable SQLite data byte-for-byte unchanged. Overview content had no axe violations in light and dark at 320, 768, 1024 and 1440 CSS pixels. A full-page scan found an existing mobile shell landmark warning at 320 and 768 pixels outside the Overview. Standards and Spec review verified the fixture boundary and noted that existing S06 session status reads can still persist a newly observed expiry. The byte comparison used stable scopes and the new pair lookup does not add an expiry write. This slice grants zero candidate gate credit.
 
-**Next checkpoint.** Review the one fixture path before considering any additional fixture handoff eligibility or workflow-state preview under the existing [fixture sequencing decision](#fixture-backed-demo-sequencing). Each needs separate authorization. The operational sequence stays B18/G8 → B19 → B20–B26 → full B34/B35 → B40–B46, then the dependent product, release and evaluation work. B19 retains the protected exact-candidate report, separate G6/G7 evidence, and all eight G9 checks. B62 remains deferred, and full B63 and B70–B73 retain their prerequisites. S03 remains a separate Red recovery dependency at its documented boundaries. Preserve all G1–G12 gates and Q103 approval for any retained Red behavior change.
+**Next checkpoint.** Use the existing fixture walkthrough and the [December 8 evidence ledger](#december-8-implementation-checkpoint) for owner review. The [completion roadmap](plan.md#completion-roadmap) prioritizes independently achievable mandatory work and records the unchanged operational sequence. Preserve the B18/G8 freeze, all G1–G12 gates, and Q103 approval for retained Red behavior changes.
 
 ## Phase 8 — Evaluation
 
