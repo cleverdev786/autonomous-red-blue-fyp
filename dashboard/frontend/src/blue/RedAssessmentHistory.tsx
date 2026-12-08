@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ApiRequestError } from "../api";
 import { Button } from "../components/ui/button";
 import { assessmentLabel, listRedAssessments, type Page, type RedAssessment } from "../red/api";
-import { assessmentPath, offlinePreviewPath, retainedMonitoringPath } from "../routes";
+import { assessmentPath, importFindingPath, offlinePreviewPath, retainedMonitoringPath } from "../routes";
 import { EmptyState, LoadingState, Notice } from "../ui";
+import { ImportedInvestigations } from "./InvestigationImports";
 
 type Navigate = (event: MouseEvent<HTMLAnchorElement>, path: string) => void;
 type HistoryState = { kind: "loading" } | { kind: "ready"; page: Page<RedAssessment> }
@@ -17,13 +18,11 @@ export function RedAssessmentHistory({ onNavigate }: { onNavigate: Navigate }) {
     <a className="w-fit font-medium underline underline-offset-2" href={offlinePreviewPath()}
       onClick={event => onNavigate(event, offlinePreviewPath())}>Offline preview</a>
     <h2 className="text-xl font-semibold">Red assessment history</h2>
-    <Notice title="Blue continuation unavailable">
-      Review the retained Red evidence while integrated admission and verification are pending.
-    </Notice>
     <div className="grid gap-6 lg:grid-cols-2">
       <AssessmentGroup status="completed" title="Completed" onNavigate={onNavigate} />
       <AssessmentGroup status="completed_with_limitations" title="Completed with limitations" onNavigate={onNavigate} />
     </div>
+    <ImportedInvestigations onNavigate={onNavigate} />
   </div>;
 }
 
@@ -72,6 +71,7 @@ function AssessmentGroup({ status, title, onNavigate }: {
     {page && (page.items.length ? <ul role="list" className="m-0 grid w-full gap-3 p-0">
       {page.items.map(assessment => {
         const href = assessmentPath(assessment.assessment_id);
+        const importHref = importFindingPath(assessment.assessment_id);
         const label = assessment.assessment_number ? assessmentLabel(assessment) : assessment.assessment_id;
         return <li key={assessment.assessment_id} className="grid gap-1 border-t border-border pt-3 wrap-anywhere">
           <a className="font-medium underline underline-offset-2" href={href}
@@ -81,6 +81,9 @@ function AssessmentGroup({ status, title, onNavigate }: {
             {assessment.coverage.executed} of {assessment.coverage.eligible} eligible checks executed
             {!assessment.coverage.coverage_complete && " · Coverage incomplete"}
           </span>
+          <a className="w-fit font-medium underline underline-offset-2" href={importHref}
+            aria-label={`Review findings for import from ${label}`}
+            onClick={event => onNavigate(event, importHref)}>Review findings for import</a>
         </li>;
       })}
     </ul> : <EmptyState title="No assessments on this page" description="There are no Red assessments to review here." />)}

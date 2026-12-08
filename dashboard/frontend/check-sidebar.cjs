@@ -41,12 +41,14 @@ function renderApp(pathname, blueFixture = false) {
 const blueLanding = renderApp("/dashboard/blue-team");
 assert.match(blueLanding, /aria-label="Blue Team"[^>]*aria-current="page"/);
 assert.match(blueLanding, /Red assessment history/);
-assert.match(blueLanding, /Blue continuation unavailable/);
+assert.match(blueLanding, /Recent imported investigations/);
 assert.doesNotMatch(blueLanding, /<form|Blue fixture console/);
 const fixtureLanding = renderApp("/dashboard/blue-team", true);
 assert.match(fixtureLanding, /Fixture session history/);
 assert.doesNotMatch(fixtureLanding, /Red assessment history/);
 assert.match(renderApp("/dashboard/blue-team/setup"), /Blue fixture console unavailable/);
+assert.match(renderApp("/dashboard/blue-team/import/assessment-one"), /Confirmed findings in assessment-one/);
+assert.match(renderApp("/dashboard/blue-team/import/assessment-one", true), /imports are available in the normal console/);
 
 const sidebarModule = {exports: compile("src/components/ui/sidebar.tsx")};
 

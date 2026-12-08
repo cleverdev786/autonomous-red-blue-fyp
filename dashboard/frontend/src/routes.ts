@@ -5,7 +5,8 @@ export type Route = { path: string; title: string; section: Section | null;
   view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string; blueSetup?: boolean;
   blueEvidence?: "monitoring" | "investigations" | "results"; blueGroupId?: string;
   retainedMonitoring?: boolean; captureId?: string; captureGroupId?: string;
-  offlinePreview?: boolean; offlineBundleId?: string };
+  offlinePreview?: boolean; offlineBundleId?: string;
+  importAssessmentId?: string; importedInvestigationId?: string };
 
 export const assessmentPath = (id: string) => `${BASE_PATH}/red-team/assessments/${encodeURIComponent(id)}`;
 export const blueRoute: Route = {
@@ -23,6 +24,12 @@ const monitoringPath = `${blueRoute.path}/monitoring`;
 export const retainedMonitoringPath = (captureId?: string, groupId?: string) =>
   `${monitoringPath}${captureId ? `/${encodeURIComponent(captureId)}` : ""}${groupId ? `/investigations/${encodeURIComponent(groupId)}` : ""}`;
 const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+export const importFindingPath = (assessmentId: string) =>
+  `${blueRoute.path}/import/${encodeURIComponent(assessmentId)}`;
+export const importedInvestigationPath = (investigationId: string) =>
+  `${blueRoute.path}/investigations/${encodeURIComponent(investigationId)}`;
+const importRoute = new RegExp(`^${blueRoute.path}/import/([A-Za-z0-9][A-Za-z0-9_-]{0,99})$`);
+const importedRoute = new RegExp(`^${blueRoute.path}/investigations/(${UUID})$`, "i");
 export const offlinePreviewPath = (id?: string) =>
   `${blueRoute.path}/offline-preview${id ? `/${encodeURIComponent(id)}` : ""}`;
 const offlineRoute = new RegExp(`^${offlinePreviewPath()}(?:/(${UUID}))?$`, "i");
@@ -46,6 +53,12 @@ export function resolveRoute(pathname: string): Route {
   const workspace = canonical.match(/^\/dashboard\/red-team\/assessments\/([A-Za-z0-9_-]{1,200})$/);
   if (workspace) return { path: canonical, title: "Assessment workspace",
     section: "Red Team", view: "Red Team", assessmentId: workspace[1] };
+  const selected = canonical.match(importRoute);
+  if (selected) return { ...blueRoute, path: canonical, title: "Import Red finding",
+    importAssessmentId: selected[1] };
+  const imported = canonical.match(importedRoute);
+  if (imported) return { ...blueRoute, path: canonical, title: "Imported investigation",
+    importedInvestigationId: imported[1] };
   const offline = canonical.match(offlineRoute);
   if (offline) return { ...blueRoute, path: canonical, title: "Offline preview",
     offlinePreview: true, offlineBundleId: offline[1] };

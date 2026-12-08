@@ -359,10 +359,18 @@ class RedAssessmentStore:
             except sqlite3.IntegrityError as exc:
                 raise StoreConflict("duplicate operation") from exc
 
-    def load(self, assessment_id: str) -> tuple[RedAssessmentDetailDTO, RedStandardAuthorization]:
+    def load(
+        self, assessment_id: str, *, include_deleted: bool = True
+    ) -> tuple[RedAssessmentDetailDTO, RedStandardAuthorization]:
         _ID.validate_python(assessment_id)
         with self._connect() as db:
             db.execute("BEGIN")  # consistent snapshot across related records
+            if not include_deleted and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='red_history_deletions'"
+            ).fetchone() and db.execute(
+                "SELECT 1 FROM red_history_deletions WHERE assessment_id=?", (assessment_id,)
+            ).fetchone():
+                raise StoreConflict("unknown assessment")
             assessment, authorization = self._load_assessment(db, assessment_id)
 
             def rows(table: str):

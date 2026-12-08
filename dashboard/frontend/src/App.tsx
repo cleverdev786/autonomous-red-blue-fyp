@@ -6,6 +6,7 @@ import { BlueSetupPreview } from "./blue/BlueSessionViews";
 import { RetainedMonitoring } from "./blue/RetainedMonitoring";
 import { OfflinePreview } from "./blue/OfflinePreview";
 import { RedAssessmentHistory } from "./blue/RedAssessmentHistory";
+import { ImportRedFinding, ImportedInvestigation } from "./blue/InvestigationImports";
 import { OverviewPanel } from "./overview/OverviewPanel";
 import { Notice } from "./ui";
 import { MarsMark } from "./brand";
@@ -173,13 +174,19 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
             </Notice></div>
             : <RedDashboard assessmentId={route.assessmentId} onNavigate={navigate} />)}
           {view === "Blue Team" && (blueFixture
-            ? route.offlinePreview ? <Notice title="Offline preview is available in the normal console" />
+            ? route.importAssessmentId || route.importedInvestigationId
+              ? <Notice title="Investigation imports are available in the normal console" />
+              : route.offlinePreview ? <Notice title="Offline preview is available in the normal console" />
               : route.retainedMonitoring ? <Notice title="Retained monitoring unavailable in the fixture console" />
               : route.blueSetup ? <BlueSetupPreview />
               : route.blueEvidence && route.blueSessionId
               ? <BlueEvidenceWorkspace key={route.path} sessionId={route.blueSessionId}
                 view={route.blueEvidence} groupId={route.blueGroupId} />
               : <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
+            : route.importAssessmentId ? <ImportRedFinding key={route.path} assessmentId={route.importAssessmentId}
+              onImported={navigate} onNavigate={followLink} />
+            : route.importedInvestigationId ? <ImportedInvestigation key={route.path}
+              id={route.importedInvestigationId} onNavigate={followLink} />
             : route.offlinePreview ? <OfflinePreview key={route.path} bundleId={route.offlineBundleId} />
             : route.retainedMonitoring ? <RetainedMonitoring key={route.path} captureId={route.captureId}
               groupId={route.captureGroupId} onNavigate={followLink} />
