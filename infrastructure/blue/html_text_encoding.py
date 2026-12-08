@@ -1,11 +1,6 @@
 """Offline preview for one static HTML paragraph text slot."""
 
 import ast
-import re
-from dataclasses import dataclass
-from difflib import diff_bytes, unified_diff
-from hashlib import sha256
-from pathlib import PurePosixPath
 
 import libcst as cst
 from libcst.codemod import CodemodContext
@@ -14,6 +9,11 @@ from libcst.metadata import MetadataWrapper, PositionProvider
 
 from agents.blue.contracts import SourceSite
 from infrastructure.blue.analysis_adapter import SourceUnscannable, parse_source
+from infrastructure.blue.source_edit_preview import (
+    SourceEditPreview,
+    check_preview_source,
+    source_edit_preview,
+)
 from orchestrator.blue_policy import CandidateDenied
 from services.blue.source_snapshot import SourceBlob
 
@@ -21,13 +21,7 @@ STRATEGY = "html-paragraph-text-encoding-v1"
 _ESCAPE_ALIAS = "_mars_escape_html_text"
 
 
-@dataclass(frozen=True, slots=True)
-class HtmlTextEncodingPreview:
-    strategy: str
-    site: SourceSite
-    rationale: str
-    replacement: bytes
-    diff: bytes
+HtmlTextEncodingPreview = SourceEditPreview
 
 
 def _paragraph_slot(module: ast.Module) -> tuple[ast.FunctionDef, ast.Return, str]:
@@ -103,21 +97,11 @@ def preview_html_text_encoding(
     blob: SourceBlob, *, expected_sha256: str
 ) -> HtmlTextEncodingPreview:
     """Preview an authorized blob given plain strings, HTML fragment use, and stdlib html resolution."""
-    actual_sha256 = sha256(blob.content).hexdigest()
-    if actual_sha256 != expected_sha256:
-        raise CandidateDenied("remediation_source_mismatch")
-    path = PurePosixPath(blob.path)
-    if (
-        not re.fullmatch(r"[A-Za-z0-9_./-]+\.py", blob.path)
-        or path.is_absolute()
-        or ".." in path.parts
-        or path.as_posix() != blob.path
-        or not blob.content.endswith(b"\n")
-        or b"\r" in blob.content.replace(b"\r\n", b"")
-    ):
-        raise CandidateDenied(
-            "html_text_manual_review: require a relative Python file with a final newline"
-        )
+    path = check_preview_source(
+        blob,
+        expected_sha256,
+        reason="html_text_manual_review: require a relative Python file with a final newline",
+    )
     if path.name == "html.py" or (path.name == "__init__.py" and path.parent.name == "html"):
         raise CandidateDenied(
             "html_text_manual_review: the module may shadow the standard HTML encoder"
@@ -129,7 +113,7 @@ def preview_html_text_encoding(
             function=function.name,
             start_line=statement.lineno,
             end_line=statement.end_lineno,
-            file_sha256=actual_sha256,
+            file_sha256=expected_sha256,
         )
         original = cst.parse_module(blob.content)
         editor = _EncodeTextSlot(site, parameter)
@@ -148,19 +132,10 @@ def preview_html_text_encoding(
         RecursionError,
     ) as exc:
         raise CandidateDenied("html_text_manual_review: source could not be parsed safely") from exc
-    diff = b"".join(
-        diff_bytes(
-            unified_diff,
-            blob.content.splitlines(keepends=True),
-            replacement.splitlines(keepends=True),
-            fromfile=f"a/{blob.path}".encode("ascii"),
-            tofile=f"b/{blob.path}".encode("ascii"),
-        )
-    )
-    return HtmlTextEncodingPreview(
+    return source_edit_preview(
+        blob,
+        site,
+        replacement,
         strategy=STRATEGY,
-        site=site,
         rationale="Encode a plain string interpolated as the entire text of a static HTML paragraph.",
-        replacement=replacement,
-        diff=diff,
     )

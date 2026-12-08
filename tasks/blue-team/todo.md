@@ -806,7 +806,11 @@ All 11 frontend checks, the production build, Ruff lint and formatting for chang
 
 **Likely areas:** agents/blue strategy/analysis, tests.
 
-**Evidence:** pending.
+**Owner-authorized sequencing exception (2026-12-08).** Bring forward one offline B25 applicability check and patch preview while B18/G8 stays parked. Full B25 still depends on B24. Operational candidate admission and G1–G12 retain their existing requirements.
+
+**Offline strategy.** The [path-containment preview](../../infrastructure/blue/path_containment.py) reuses the bounded AST parser, LibCST, and the [source edit preview shared with B24](../../infrastructure/blue/source_edit_preview.py). It recognizes one isolated Python byte-read helper with a literal root that exactly matches the independently approved canonical absolute directory. The rewrite pins that root, accepts relative names, and reads only a canonical regular single-link file within it. It requires the root and the checked paths to be read-only. Applicability requires a trusted Linux mount namespace, a stable packaged tree and mount topology, independently excluded writable aliases, and standard-library import resolution. These are qualification prerequisites. The strategy has no operational callers.
+
+**Verification.** The [focused tests](../../tests/test_blue_path_containment.py) first failed on the missing preview. Two inert source variations produced repeatable diffs that applied byte-for-byte to disposable files. An isolated Linux namespace verified ordinary and nested reads, missing files, outside-root resolution, directories, hard links, and rejection of a writable nested mount. The fixture demonstrates the read-only view inside the namespace. Independent exclusion of host-side writable aliases remains an applicability prerequisite. The Sol Medium review prompted the pinned root, precise unsupported-shape assertions, and exact diff application checks. The offline regression passed 113 tests with three existing SQL behavioral checks deselected. The final B24/B25 rerun passed 33 tests. Ruff and `git diff --check` passed. This work earns zero G1–G12 credit.
 
 ### B26 — Bounded alternatives and unresolved cases
 - [ ] **Complete**
