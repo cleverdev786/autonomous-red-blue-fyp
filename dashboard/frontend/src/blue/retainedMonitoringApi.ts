@@ -35,7 +35,20 @@ export type InvestigationGroup = {
   observation_ids: string[];
 };
 
-type Observation = { observation_id: string; observed_at: string };
+export const eventLabels = {
+  http_request: "HTTP request",
+  validation_event: "Validation event",
+  database_event: "Database event",
+  file_access_event: "File access event",
+  application_error: "Application error",
+} as const;
+
+type Observation = {
+  observation_id: string;
+  observed_at: string;
+  event_type?: keyof typeof eventLabels | null;
+  status_code?: number | null;
+};
 export type CaptureReport = CaptureSummary & { observations: Observation[]; groups: InvestigationGroup[] };
 
 function invalid(): never {
@@ -44,6 +57,13 @@ function invalid(): never {
 
 function isDate(value: unknown): value is string {
   return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function validObservation(observation: Observation): boolean {
+  if (!isFixtureId(observation?.observation_id) || !isDate(observation.observed_at)) return false;
+  const { event_type: event, status_code: status } = observation;
+  return (event == null || (typeof event === "string" && Object.hasOwn(eventLabels, event))) &&
+    (status == null || (Number.isInteger(status) && status >= 100 && status <= 599));
 }
 
 function summary(value: unknown): CaptureSummary {
@@ -72,8 +92,7 @@ export async function readCapture(id: string, signal: AbortSignal): Promise<Capt
   const report = await requestJson<CaptureReport>(`${endpoint}/${encodeURIComponent(id)}`, { signal });
   const capture = summary(report);
   if (capture.session_id.toLowerCase() !== id.toLowerCase() || !Array.isArray(report.observations) ||
-      !Array.isArray(report.groups) || !report.observations.every(observation =>
-        isFixtureId(observation?.observation_id) && isDate(observation?.observed_at))) return invalid();
+      !Array.isArray(report.groups) || !report.observations.every(validObservation)) return invalid();
   const observationIds = new Set(report.observations.map(item => item.observation_id));
   if (!report.groups.every(group => isFixtureId(group?.group_id) &&
       Object.hasOwn(categories, group.category) &&

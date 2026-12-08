@@ -1,7 +1,9 @@
+import json
 import sqlite3
 import sys
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -61,8 +63,9 @@ def line(second, payload):
     return StdoutRecord(f"2026-12-07T08:00:{second:02}.000000000Z", payload)
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["inspector", "legacy"])
 def test_host_capture_reopens_in_normal_console_and_only_its_owner_can_read(
-    monitoring, monkeypatch, tmp_path
+    monitoring, monkeypatch, tmp_path, legacy
 ):
     store, path, now, _ = monitoring
     session = uuid4()
@@ -73,22 +76,35 @@ def test_host_capture_reopens_in_normal_console_and_only_its_owner_can_read(
                 2,
                 b'{"component":"vulnerable-store","schema_version":"1.0",'
                 b'"event_type":"http_request","route_name":"health","status_code":503,'
-                b'"event_id":"event-a","body":"private-payload"}',
+                b'"event_id":"event-a","request_id":"private-request","body":"private-payload"}',
             ),
             line(
                 3,
                 b'{"component":"vulnerable-store","schema_version":"1.0",'
                 b'"event_type":"http_request","route_name":"health","status_code":503,'
-                b'"event_id":"event-a"}',
+                b'"event_id":"event-a","request_id":"private-request"}',
             ),
             line(4, b'{"component":'),
         )
     )
     store.authorize("alice", session, RUNTIME, START + timedelta(minutes=5))
     now[0] += timedelta(seconds=5)
-    store.capture("alice", session, source)
+    report = store.capture("alice", session, source)
     store.capture("alice", session, source)
     assert source.reads == 1
+
+    if legacy:
+        # Recreate the previous persisted format with its own valid digest.
+        document = report.model_dump(mode="json", round_trip=True)
+        for observation in document["observations"]:
+            observation.pop("event_type")
+            observation.pop("status_code")
+        payload = json.dumps(document)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "UPDATE captures SET report = ?, report_sha256 = ? WHERE session_id = ?",
+                (payload, sha256(payload.encode()).hexdigest(), str(session)),
+            )
 
     app = create_console_app(red_state_db=tmp_path / "red.sqlite3", blue_monitoring_db=path)
     uri = f"/api/blue/monitoring/captures/{session}"
@@ -127,9 +143,19 @@ def test_host_capture_reopens_in_normal_console_and_only_its_owner_can_read(
         (group,) = capture["groups"]
         assert group["classification"] == "suspicious"
         assert group["verification"] == "unconfirmed"
+        assert capture["observations"] == [
+            {
+                "observation_id": group["observation_ids"][0],
+                "observed_at": "2026-12-07T08:00:02Z",
+                "event_type": None if legacy else "http_request",
+                "status_code": None if legacy else 503,
+            }
+        ]
         assert "private-payload" not in result.text
+        assert "private-request" not in result.text
         assert "event-a" not in result.text
     assert b"private-payload" not in before
+    assert b"private-request" not in before
     assert path.read_bytes() == before
 
 

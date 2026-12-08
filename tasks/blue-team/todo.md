@@ -1136,6 +1136,17 @@ python3 -B tasks/blue-team/qualification/run_isolated.py env PYTHONPATH=. \
 
 **Remaining acceptance.** The owner accepted the B51 fixture slice on 2026-12-05. Fixture group timelines are limited to retained proxy observations. The 2026-12-08 run establishes the standalone one-shot Store stdout and retained-read path for the exercised benign traffic. B35, B40, B41 and full operational B51 acceptance remain open. B18/G8 remains parked. The test earned zero G1–G12 credit, and all gates remain required.
 
+**Normal-console investigation inspector (2026-12-08, implemented for owner review).** The [capture view](../../dashboard/frontend/src/blue/RetainedMonitoring.tsx) filters investigation groups by All or Suspicious and offers keyboard-expandable event type and HTTP status in the timeline. The [retained projection](../../services/blue/retained_monitoring.py) stores those two normalized values when available. Older captures retain their digests, timestamps and existing links and show that observation details are unavailable. The read path uses the existing owner-scoped GETs. Suspicious groups remain unconfirmed and degraded coverage retains unknown counts. Full B51 stays open.
+
+**Inspector verification.** The [retained API regression](../../tests/test_retained_monitoring.py) and [frontend contract check](../../dashboard/frontend/check-blue.cjs) first failed on missing normalized details and on accepting invalid field values, respectively. The isolated passive monitoring, fixture session, local authentication and wrapper regression passed 102 Python tests. All 11 frontend checks, the TypeScript/Vite production build, focused Ruff lint and formatting, and `git diff --check` passed. Independent Sol High Standards review identified the filter's live region being mounted too late for reliable announcement. It now stays mounted across selection changes. The independent Specification review found no blocker.
+
+**Browser evidence.** Isolated headless Chromium exercised the production build through the normal app factory with real sign-in, inert Store stdout, disposable SQLite and an idle Red worker. Keyboard checks covered the filter, the investigation link and the timeline disclosure. The run also checked that filtering to an empty result updated the existing live region. Group reload, old reports, foreign-owner denial and unavailable counts for degraded coverage passed. All nine Blue requests were GETs and the capture database was byte-identical before and after the run. Sixteen axe scans of the capture and investigation main landmarks across both themes and 320, 768, 1024 and 1440 CSS pixels reported zero violations. This run used no live source and earns zero G1–G12 credit.
+
+#### Collection lifecycle limitations
+
+- The 32-row admission cap counts all grants and reports, including unused and revoked grants. A full store denies new grants. Retention and reclamation require a separate owner decision.
+- Capture acquisition holds a SQLite write transaction across qualified Docker identity and stdout reads. Slow source reads can delay competing writes. A collection change must preserve expiry and revocation checks and the one-shot report contract. [Capture implementation](../../services/blue/retained_monitoring.py) · [Transaction boundary](code-structure.md#dependencies-and-ownership-rules)
+
 ### B52 — Technical candidate and evidence review
 - [ ] **Complete**
 

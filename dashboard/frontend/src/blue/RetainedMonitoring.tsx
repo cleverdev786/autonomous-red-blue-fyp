@@ -3,7 +3,7 @@ import { ApiRequestError } from "../api";
 import { Button } from "../components/ui/button";
 import { blueRoute, retainedMonitoringPath } from "../routes";
 import { EmptyState, LoadingState, Notice } from "../ui";
-import { categories, countLabels, listCaptures, readCapture, type CaptureSummary,
+import { categories, countLabels, eventLabels, listCaptures, readCapture, type CaptureSummary,
   type CaptureReport, type InvestigationGroup } from "./retainedMonitoringApi";
 
 type Navigate = (event: MouseEvent<HTMLAnchorElement>, path: string) => void;
@@ -73,24 +73,44 @@ export function RetainedMonitoring({ captureId, groupId, onNavigate }: {
       {groupId ? group
         ? <Investigation group={group} report={state.report} />
         : <EmptyState title="Investigation unavailable" description="This group is unavailable in the retained capture." />
-        : <section className="team-card min-w-0">
-          <h2 className="text-lg font-semibold">Investigation groups</h2>
-          {state.report.groups.length ? <ul role="list" className="grid gap-3">
-            {state.report.groups.map(item => {
-              const path = retainedMonitoringPath(state.report.session_id, item.group_id);
-              return <li key={item.group_id} className="grid gap-1 border-t border-border pt-3">
-                <a className="w-fit font-medium underline underline-offset-2" href={path} onClick={event => onNavigate(event, path)}>
-                  {categories[item.category]}{item.route_name && ` · ${item.route_name}`}
-                </a>
-                <span className="text-sm text-muted-foreground">
-                  {classifications[item.classification]} · {item.observation_ids.length} observations
-                </span>
-              </li>;
-            })}
-          </ul> : <p className="text-muted-foreground">No investigation groups were retained for this capture.</p>}
-        </section>}
+        : <InvestigationGroups report={state.report} onNavigate={onNavigate} />}
     </>}
   </div>;
+}
+
+function InvestigationGroups({ report, onNavigate }: { report: CaptureReport; onNavigate: Navigate }) {
+  const [suspiciousOnly, setSuspiciousOnly] = useState(false);
+  const groups = suspiciousOnly ? report.groups.filter(group => group.classification === "suspicious") : report.groups;
+  return <section className="team-card min-w-0">
+    <h2 className="text-lg font-semibold">Investigation groups</h2>
+    {report.groups.length > 0 && <label className="flex w-fit flex-wrap items-center gap-2">
+      Classification
+      <select className="rounded-md border border-border bg-background px-2 py-1 text-foreground"
+        value={suspiciousOnly ? "suspicious" : "all"}
+        onChange={event => setSuspiciousOnly(event.target.value === "suspicious")}>
+        <option value="all">All</option>
+        <option value="suspicious">Suspicious</option>
+      </select>
+    </label>}
+    <p role="status" className={groups.length ? "sr-only" : "text-muted-foreground"}>
+      {groups.length ? `${groups.length} of ${report.groups.length} groups shown.` : suspiciousOnly
+        ? "No suspicious groups were retained for this capture."
+        : "No investigation groups were retained for this capture."}
+    </p>
+    {groups.length > 0 && <ul role="list" className="grid gap-3">
+      {groups.map(item => {
+        const path = retainedMonitoringPath(report.session_id, item.group_id);
+        return <li key={item.group_id} className="grid gap-1 border-t border-border pt-3">
+          <a className="w-fit font-medium underline underline-offset-2" href={path} onClick={event => onNavigate(event, path)}>
+            {categories[item.category]}{item.route_name && ` · ${item.route_name}`}
+          </a>
+          <span className="text-sm text-muted-foreground">
+            {classifications[item.classification]} · {item.observation_ids.length} observations
+          </span>
+        </li>;
+      })}
+    </ul>}
+  </section>;
 }
 
 function CaptureCoverage({ capture }: { capture: CaptureSummary }) {
@@ -128,9 +148,21 @@ function Investigation({ group, report }: { group: InvestigationGroup; report: C
     {group.verification === "unconfirmed" && <p className="text-muted-foreground">Independent confirmation is required.</p>}
     <h3 className="font-semibold">Observation timeline</h3>
     <ol className="grid gap-2 pl-5 list-decimal">
-      {timeline.map(item => <li key={item.observation_id}>
-        <time dateTime={item.observed_at}>{formatTime(item.observed_at)}</time>
-      </li>)}
+      {timeline.map(item => {
+        const time = <time dateTime={item.observed_at}>{formatTime(item.observed_at)}</time>;
+        return <li key={item.observation_id}>
+          {item.event_type == null && item.status_code == null ? <>
+            {time}
+            <p className="text-sm text-muted-foreground">Observation details unavailable.</p>
+          </> : <details className="blue-evidence-disclosure">
+            <summary>{time}</summary>
+            <dl className="grid gap-2 pb-2 text-sm sm:grid-cols-2">
+              <div><dt>Event type</dt><dd>{item.event_type ? eventLabels[item.event_type] : "Unavailable"}</dd></div>
+              <div><dt>HTTP status</dt><dd>{item.status_code ?? "Unavailable"}</dd></div>
+            </dl>
+          </details>}
+        </li>;
+      })}
     </ol>
   </section>;
 }

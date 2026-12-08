@@ -8,6 +8,7 @@ const { MonitoringView } = compile("src/blue/MonitoringView.tsx");
 const { InvestigationWorkspace } = compile("src/blue/InvestigationWorkspace.tsx");
 const { FixtureReportView } = compile("src/blue/FixtureReportView.tsx");
 const { FixtureResultsView } = compile("src/blue/FixtureResultsView.tsx");
+const { readCapture } = compile("src/blue/retainedMonitoringApi.ts");
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 
 const {
@@ -248,6 +249,28 @@ async function check() {
     await assert.rejects(() => read(sessionId), { kind: "schema" });
   }
   console.log("Blue fixture reads are GET-only and mutations carry explicit scope or revision: PASS");
+
+  const legacyObservation = { observation_id: sessionId, observed_at: "2026-12-05T12:00:00Z" };
+  const capture = {
+    session_id: sessionId, source: "application-stdout", status: "captured", coverage_reason: null,
+    window_start: "2026-12-05T11:55:00Z", window_end: "2026-12-05T12:05:00Z",
+    counts: totals, groups: [{ ...group, category: "server_error" }],
+  };
+  const signal = new AbortController().signal;
+  for (const fields of [{}, { event_type: null, status_code: null }, { event_type: "http_request", status_code: 503 }]) {
+    const data = { ...capture, observations: [{ ...legacyObservation, ...fields }] };
+    global.fetch = async (url, options) => {
+      assert.equal(url, `/api/blue/monitoring/captures/${sessionId}`);
+      assert.equal(options.method, "GET");
+      return Response.json(data);
+    };
+    assert.deepEqual(await readCapture(sessionId, signal), data);
+  }
+  for (const fields of [{ event_type: "unrecognized" }, { status_code: "503" }, { status_code: 503.5 }, { status_code: 600 }]) {
+    global.fetch = async () => Response.json({ ...capture, observations: [{ ...legacyObservation, ...fields }] });
+    await assert.rejects(() => readCapture(sessionId, signal), { kind: "schema" });
+  }
+  console.log("Retained capture observations accept legacy and allowlisted details: PASS");
 }
 
 check().catch(error => { console.error(error); process.exitCode = 1; });

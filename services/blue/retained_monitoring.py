@@ -15,13 +15,14 @@ from stat import S_IMODE, S_ISDIR, S_ISREG
 from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from agents.blue.monitoring import MalformedObservation
 from agents.blue.triage import group_observations
 from infrastructure.blue.monitoring_source import SourceUnavailable, StdoutRecord, unseen_stdout
 from schemas.blue_observation import BlueObservation, ObservationCounts, RetainedObservation
 from schemas.blue_triage import TriageGroup
+from schemas.logging import ApplicationEventType
 from services.blue.observations import project_stdout
 from services.blue.sessions import _boot_clock
 
@@ -72,6 +73,8 @@ class CaptureObservation(BaseModel):
 
     observation_id: UUID
     observed_at: AwareDatetime
+    event_type: ApplicationEventType | None = None
+    status_code: int | None = Field(default=None, strict=True, ge=100, le=599)
 
 
 class CaptureReport(CaptureSummary):
@@ -347,7 +350,7 @@ def _build_report(session, runtime, started, issued, end, records) -> CaptureRep
             collected_at=end,
             fields=fields,
         )
-        # Grouping needs the normalized fields. Only the timestamp and reference are retained here.
+        # Grouping can use normalized fields that the retained timeline does not expose.
         observations.append(
             RetainedObservation(
                 observation=observation,
@@ -358,6 +361,8 @@ def _build_report(session, runtime, started, issued, end, records) -> CaptureRep
             CaptureObservation(
                 observation_id=observation.observation_id,
                 observed_at=datetime.fromisoformat(record.timestamp),
+                event_type=fields.event_type,
+                status_code=fields.status_code,
             )
         )
         counts["accepted"] += 1
