@@ -4,6 +4,7 @@ import { BlueWorkspace } from "./blue/BlueWorkspace";
 import { BlueEvidenceWorkspace } from "./blue/BlueEvidenceWorkspace";
 import { BlueSetupPreview } from "./blue/BlueSessionViews";
 import { RetainedMonitoring } from "./blue/RetainedMonitoring";
+import { OfflinePreview } from "./blue/OfflinePreview";
 import { RedAssessmentHistory } from "./blue/RedAssessmentHistory";
 import { OverviewPanel } from "./overview/OverviewPanel";
 import { Notice } from "./ui";
@@ -172,12 +173,14 @@ export default function App({ blueFixture = false }: { blueFixture?: boolean }) 
             </Notice></div>
             : <RedDashboard assessmentId={route.assessmentId} onNavigate={navigate} />)}
           {view === "Blue Team" && (blueFixture
-            ? route.retainedMonitoring ? <Notice title="Retained monitoring unavailable in the fixture console" />
+            ? route.offlinePreview ? <Notice title="Offline preview is available in the normal console" />
+              : route.retainedMonitoring ? <Notice title="Retained monitoring unavailable in the fixture console" />
               : route.blueSetup ? <BlueSetupPreview />
               : route.blueEvidence && route.blueSessionId
               ? <BlueEvidenceWorkspace key={route.path} sessionId={route.blueSessionId}
                 view={route.blueEvidence} groupId={route.blueGroupId} />
               : <BlueWorkspace key={route.path} sessionId={route.blueSessionId} onNavigate={navigate} />
+            : route.offlinePreview ? <OfflinePreview key={route.path} bundleId={route.offlineBundleId} />
             : route.retainedMonitoring ? <RetainedMonitoring key={route.path} captureId={route.captureId}
               groupId={route.captureGroupId} onNavigate={followLink} />
             : route.path === blueRoute.path ? <RedAssessmentHistory onNavigate={followLink} />

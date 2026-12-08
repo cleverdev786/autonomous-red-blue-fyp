@@ -35,4 +35,8 @@ const retainedInvestigation = resolveRoute(retainedMonitoringPath(fixtureId, gro
 assert.equal(retainedInvestigation.captureGroupId, groupId);
 assert.equal(retainedInvestigation.blueEvidence, undefined);
 assert.equal(resolveRoute(retainedMonitoringPath(fixtureId, "invalid")).notFound, true);
+const { offlinePreviewPath } = loaded.exports;
+assert.equal(resolveRoute(offlinePreviewPath()).title, "Offline preview");
+assert.equal(resolveRoute(offlinePreviewPath(fixtureId)).offlineBundleId, fixtureId);
+assert.equal(resolveRoute(offlinePreviewPath("not-an-id")).notFound, true);
 console.log("Console routes and retained monitoring deep links: PASS");

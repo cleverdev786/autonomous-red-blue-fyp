@@ -14,9 +14,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from dashboard.api.blue_monitoring import register_blue_monitoring
+from dashboard.api.blue_offline_preview import register_offline_previews
 from dashboard.api.blue_operator import register_blue_fixture_operator
 from dashboard.api.local_auth import install_local_auth
 from dashboard.api.red_operator import register_red_operator
+from services.blue.offline_previews import preview_directory
 from services.blue.retained_monitoring import monitoring_db
 from services.blue.sessions import BlueFixtureSessions
 from services.red_runtime import RedRuntime
@@ -126,6 +128,9 @@ def create_console_app(
         if require_login:
             app.include_router(register_blue_monitoring(
                 blue_monitoring_db or monitoring_db(red_db.parent), allowed_origins=ALLOWED_ORIGINS,
+            ))
+            app.include_router(register_offline_previews(
+                preview_directory(red_db.parent), allowed_origins=ALLOWED_ORIGINS,
             ))
         app.include_router(register_red_operator(
             state_db=red_db, allowed_origins=ALLOWED_ORIGINS, registry=registry,

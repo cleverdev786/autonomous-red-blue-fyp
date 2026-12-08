@@ -10,12 +10,25 @@ const { FixtureReportView } = compile("src/blue/FixtureReportView.tsx");
 const { FixtureResultsView } = compile("src/blue/FixtureResultsView.tsx");
 const { readCapture, readDismissal, dismissInvestigation } = compile("src/blue/retainedMonitoringApi.ts");
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
+const { OfflinePreviewContent } = compile("src/blue/OfflinePreview.tsx");
 
 const {
   listFixtureSessions, readFixtureSession, readFixtureVerificationReport,
   createFixtureSession, rejectFixtureCandidate, revokeFixtureSession,
 } = compile("src/blue/api.ts");
 const sessionId = "140f0609-e70a-4a6e-8385-098ea3fabd26";
+const previewHtml = render(OfflinePreviewContent, { bundle: {
+  bundle_id: sessionId, generated_at: "2026-12-08T00:00:00Z", cases: [
+    { family: "sqlite", label: "SQLite", status: "manual_review", rationale: "Unsupported", source_sha256: "a".repeat(64) },
+    { family: "html", label: "HTML", status: "preview", rationale: "Qualified", source_sha256: "b".repeat(64),
+      strategy: "html-paragraph-text-encoding-v1", site: { path: "example.py", function: "render", start_line: 1, end_line: 2 },
+      diff: "+<p>ordinary text</p>\n" },
+  ],
+} });
+assert.match(previewHtml, /Manual review/);
+assert.match(previewHtml, /Patch preview/);
+assert.match(previewHtml, /\+&lt;p&gt;ordinary text&lt;\/p&gt;/);
+assert.doesNotMatch(previewHtml, /<p>ordinary text<\/p>|<form|<button/);
 const scope = { target_id: "blue-fixture", source_snapshot: "blue-fixture-v1", mode: "manual",
   expires_at: "2026-12-03T00:20:00Z" };
 const session = { session_id: sessionId, scope, fixture_only: true, operator: "owner", revision: 1 };

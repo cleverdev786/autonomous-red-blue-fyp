@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { ApiRequestError } from "../api";
 import { Button } from "../components/ui/button";
 import { assessmentLabel, listRedAssessments, type Page, type RedAssessment } from "../red/api";
-import { assessmentPath, retainedMonitoringPath } from "../routes";
+import { assessmentPath, offlinePreviewPath, retainedMonitoringPath } from "../routes";
 import { EmptyState, LoadingState, Notice } from "../ui";
 
 type Navigate = (event: MouseEvent<HTMLAnchorElement>, path: string) => void;
@@ -14,6 +14,8 @@ export function RedAssessmentHistory({ onNavigate }: { onNavigate: Navigate }) {
   return <div className="mars-content grid gap-6">
     <a className="w-fit font-medium underline underline-offset-2" href={monitoringPath}
       onClick={event => onNavigate(event, monitoringPath)}>Passive monitoring</a>
+    <a className="w-fit font-medium underline underline-offset-2" href={offlinePreviewPath()}
+      onClick={event => onNavigate(event, offlinePreviewPath())}>Offline preview</a>
     <h2 className="text-xl font-semibold">Red assessment history</h2>
     <Notice title="Blue continuation unavailable">
       Review the retained Red evidence while integrated admission and verification are pending.

@@ -4,7 +4,8 @@ export type Section = "Overview" | "Red Team" | "Blue Team";
 export type Route = { path: string; title: string; section: Section | null;
   view: Section | null; notFound?: boolean; assessmentId?: string; blueSessionId?: string; blueSetup?: boolean;
   blueEvidence?: "monitoring" | "investigations" | "results"; blueGroupId?: string;
-  retainedMonitoring?: boolean; captureId?: string; captureGroupId?: string };
+  retainedMonitoring?: boolean; captureId?: string; captureGroupId?: string;
+  offlinePreview?: boolean; offlineBundleId?: string };
 
 export const assessmentPath = (id: string) => `${BASE_PATH}/red-team/assessments/${encodeURIComponent(id)}`;
 export const blueRoute: Route = {
@@ -22,6 +23,9 @@ const monitoringPath = `${blueRoute.path}/monitoring`;
 export const retainedMonitoringPath = (captureId?: string, groupId?: string) =>
   `${monitoringPath}${captureId ? `/${encodeURIComponent(captureId)}` : ""}${groupId ? `/investigations/${encodeURIComponent(groupId)}` : ""}`;
 const UUID = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
+export const offlinePreviewPath = (id?: string) =>
+  `${blueRoute.path}/offline-preview${id ? `/${encodeURIComponent(id)}` : ""}`;
+const offlineRoute = new RegExp(`^${offlinePreviewPath()}(?:/(${UUID}))?$`, "i");
 const fixtureIdPattern = new RegExp(`^${UUID}$`, "i");
 export const isFixtureId = (value: unknown): value is string =>
   typeof value === "string" && fixtureIdPattern.test(value);
@@ -42,6 +46,9 @@ export function resolveRoute(pathname: string): Route {
   const workspace = canonical.match(/^\/dashboard\/red-team\/assessments\/([A-Za-z0-9_-]{1,200})$/);
   if (workspace) return { path: canonical, title: "Assessment workspace",
     section: "Red Team", view: "Red Team", assessmentId: workspace[1] };
+  const offline = canonical.match(offlineRoute);
+  if (offline) return { ...blueRoute, path: canonical, title: "Offline preview",
+    offlinePreview: true, offlineBundleId: offline[1] };
   const retained = canonical.match(retainedRoute);
   if (retained) {
     const [, captureId, captureGroupId] = retained;
